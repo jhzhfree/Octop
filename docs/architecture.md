@@ -155,6 +155,7 @@ checkpoint and are pushed to the dashboard / IM channel by
 
 ## See also
 
+- [AI-TAgent enterprise platform design](design/ai-tagent-platform-design.md)
 - [AGENTS.md](../AGENTS.md) — module boundaries, hard bans, change workflow
 - [Architecture Decision Records](./adr/) — single-process, no queue (ADR 001)
 - [Configuration](configuration.md) — `~/.octop/` layout + env vars
