@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
+import os
+import re
 import time
 from collections.abc import Callable, Coroutine
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
 
@@ -15,11 +21,17 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 
 from octop.api.deps import require_admin
-from octop.infra.identity.workloads import ASSERTION_TYPE, CredentialRejected, WorkloadIdentity
+from octop.infra.identity.workloads import (
+    ASSERTION_TYPE,
+    CredentialRejected,
+    WorkloadIdentity,
+    WorkloadPolicy,
+)
 from octop.infra.server import OctopServer
 from octop.infra.users.identity import User
 
 _NO_STORE = {"Cache-Control": "no-store"}
+_STATUS_SECRET = re.compile(r"[A-Za-z0-9_-]{43,128}")
 
 
 class _IdentityRoute(APIRoute):
@@ -61,15 +73,48 @@ def mount_workload_identity(app: FastAPI, server: OctopServer) -> None:
         app.include_router(router)
         return
 
-    def agent_enabled(agent_id: str) -> bool:
+    secret_file = os.environ.get("OCTOP_WORKLOAD_STATUS_SECRET_FILE")
+    status_secret = Path(secret_file).read_text(encoding="ascii").strip() if secret_file else None
+    if status_secret is not None and not _STATUS_SECRET.fullmatch(status_secret):
+        raise ValueError("Workload status requires a dedicated high-entropy bearer secret")
+
+    def agent_policy(agent_id: str) -> WorkloadPolicy | None:
         services = server.services
         if services is None:
-            return False
+            return None
         agent = services.repos.agent_repo.get(agent_id)
         if agent is None or not agent.enabled or agent.user_id is None:
-            return False
+            return None
         owner = services.user_repo.get(agent.user_id)
-        return owner is not None and not owner.disabled
+        if owner is None or owner.disabled:
+            return None
+        membership = services.sso_repo.wecom_workload_generation(agent.user_id)
+        if membership is None:
+            return None
+        generation = hashlib.sha256(json.dumps([agent_id, agent.user_id, membership]).encode())
+        return WorkloadPolicy(agent.user_id, generation.hexdigest())
+
+    def agent_enabled(agent_id: str) -> bool:
+        return agent_policy(agent_id) is not None
+
+    if status_secret is not None:
+        expected_authorization = ("Bearer " + status_secret).encode()
+
+        @router.get("/identity/v1/workloads/{client_id}/policy", include_in_schema=False)
+        def workload_policy(client_id: str, request: Request) -> JSONResponse:
+            headers = request.headers.getlist("authorization")
+            if len(headers) != 1 or not hmac.compare_digest(
+                headers[0].encode(), expected_authorization
+            ):
+                return _oauth_error("invalid_client", 401)
+            if not re.fullmatch(r"octop-[a-f0-9-]{36}", client_id):
+                return JSONResponse({"active": False}, headers=_NO_STORE)
+            info = identity.status(client_id, int(time.time()))
+            policy = agent_policy(info["agent_id"]) if info and info["status"] == "active" else None
+            payload = (
+                {"active": True, "generation": policy.generation} if policy else {"active": False}
+            )
+            return JSONResponse(payload, headers=_NO_STORE)
 
     @router.post("/api/identity/v1/agent-enrollment-tickets", status_code=201)
     def approve(body: Approval, user: User = Depends(admin)) -> JSONResponse:
@@ -156,7 +201,7 @@ def mount_workload_identity(app: FastAPI, server: OctopServer) -> None:
             return _oauth_error("invalid_request", 400)
         try:
             result = await run_in_threadpool(
-                identity.exchange, client_id, assertion, int(time.time()), agent_enabled
+                identity.exchange, client_id, assertion, int(time.time()), agent_policy
             )
         except CredentialRejected:
             return _oauth_error("invalid_client", 401)

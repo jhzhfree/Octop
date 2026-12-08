@@ -14,7 +14,9 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from octop.infra.db.repos.sso import WecomDirectoryMember
 from octop.infra.identity.workloads import ASSERTION_TYPE
+from octop.infra.server import OctopServer
 from tests.support.app import octop_client
 from tests.support.auth import auth_header, bootstrap_admin
 
@@ -23,13 +25,14 @@ RESOURCE = "https://mcp.example/mcp/acme/procurement/legacy"
 APPROVAL = "/api/identity/v1/agent-enrollment-tickets"
 ENROLL = "/identity/v1/agent-enrollments"
 TOKEN = "/identity/v1/token"
+STATUS_SECRET = "s" * 43
 
 
 @pytest.fixture
 async def identity_client(
     tmp_octop_home: Path,
     monkeypatch: pytest.MonkeyPatch,
-) -> AsyncIterator[tuple[httpx.AsyncClient, dict[str, str], str]]:
+) -> AsyncIterator[tuple[httpx.AsyncClient, dict[str, str], str, OctopServer]]:
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     pem = tmp_octop_home / "issuer.pem"
     pem.write_bytes(
@@ -42,11 +45,14 @@ async def identity_client(
     monkeypatch.setenv("OCTOP_WORKLOAD_ISSUER", ISSUER)
     monkeypatch.setenv("OCTOP_WORKLOAD_DB", str(tmp_octop_home / "identity.sqlite"))
     monkeypatch.setenv("OCTOP_WORKLOAD_SIGNING_KEY_FILE", str(pem))
-    async with octop_client(tmp_octop_home) as (client, _):
+    status_key = tmp_octop_home / "status-key"
+    status_key.write_text(STATUS_SECRET)
+    monkeypatch.setenv("OCTOP_WORKLOAD_STATUS_SECRET_FILE", str(status_key))
+    async with octop_client(tmp_octop_home) as (client, server):
         await bootstrap_admin(client, tmp_octop_home)
         auth = await auth_header(client)
         agents = (await client.get("/api/agents", headers=auth)).json()
-        yield client, auth, agents[0]["agent_id"]
+        yield client, auth, agents[0]["agent_id"], server
 
 
 def assertion(
@@ -69,7 +75,7 @@ def assertion(
 
 
 async def test_enroll_exchange_replay_and_revoke(identity_client) -> None:
-    client, auth, agent_id = identity_client
+    client, auth, agent_id, _ = identity_client
     approval = {"agent_id": agent_id, "audience": RESOURCE}
     assert (await client.post(APPROVAL, json=approval)).status_code == 401
     assert (await client.get("/api/identity/v1/config")).status_code == 401
@@ -114,6 +120,7 @@ async def test_enroll_exchange_replay_and_revoke(identity_client) -> None:
             },
         )
     ).status_code == 401
+
     enrollment["assertion"] = assertion(
         key,
         client_id,
@@ -161,3 +168,106 @@ async def test_enroll_exchange_replay_and_revoke(identity_client) -> None:
             },
         )
     ).status_code == 401
+
+
+async def test_directory_generation_rotates_after_reactivation_even_within_one_second(
+    identity_client,
+):
+    client, admin, _, server = identity_client
+    owner = await server.user_manager.create(
+        username="employee", password="TestPass12", role="user"
+    )
+    services = server.services
+    services.repos.agent_repo.create(agent_id="employee-procurement", user_id=owner.id, name="采购")
+    saved = await client.put(
+        "/api/auth/oauth/providers/wecom",
+        headers=admin,
+        json={
+            "client_id": "fixture-corp",
+            "extra": {"agent_id": "100", "directory_required": True},
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    repo = services.sso_repo
+    provider = repo.get_by_kind("wecom")
+    services.user_repo.upsert_sso_identity(owner.id, provider_id=provider.id, subject="worker")
+    start = time.time_ns()
+    enabled_member = {"worker": WecomDirectoryMember(True, "员工", ())}
+    repo.publish_wecom_directory(provider, start, enabled_member, [])
+
+    approved = await client.post(
+        APPROVAL, json={"agent_id": "employee-procurement", "audience": RESOURCE}, headers=admin
+    )
+    assert approved.status_code == 201, approved.text
+    ticket = approved.json()
+    client_id = ticket["client_id"]
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    public = (
+        key.public_key()
+        .public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+        .decode()
+    )
+    enrolled = await client.post(
+        ENROLL,
+        json={
+            "client_id": client_id,
+            "ticket": ticket["ticket"],
+            "public_key": public,
+            "assertion": assertion(
+                key,
+                client_id,
+                ticket["enrollment_endpoint"],
+                ticket_hash=hashlib.sha256(ticket["ticket"].encode()).hexdigest(),
+            ),
+        },
+    )
+    assert enrolled.status_code == 201
+    path = f"/identity/v1/workloads/{client_id}/policy"
+    gateway = {"Authorization": "Bearer " + STATUS_SECRET}
+    assert (await client.get(path, headers=admin)).status_code == 401
+    active = await client.get(path, headers=gateway)
+    assert active.headers["cache-control"] == "no-store"
+    baseline = active.json()
+    assert baseline["active"] is True and len(baseline["generation"]) == 64
+
+    async def exchange(employee_id: int):
+        return await client.post(
+            TOKEN,
+            data={
+                "grant_type": "client_credentials",
+                "client_id": client_id,
+                "client_assertion_type": ASSERTION_TYPE,
+                "client_assertion": assertion(
+                    key, client_id, ticket["token_endpoint"], employee_id=employee_id
+                ),
+            },
+        )
+
+    assert (await exchange(owner.id + 1)).status_code == 401
+    token = await exchange(owner.id)
+    assert token.status_code == 200
+    initial = jwt.decode(token.json()["access_token"], options={"verify_signature": False})
+    assert initial["workload_generation"] == baseline["generation"]
+    repo.publish_wecom_directory(provider, start + 1, enabled_member, [])
+    assert (await client.get(path, headers=gateway)).json() == baseline
+
+    repo.publish_wecom_directory(provider, start + 2, {}, [])
+    assert (await client.get(path, headers=gateway)).json() == {"active": False}
+    assert (await exchange(owner.id)).status_code == 401
+
+    repo.publish_wecom_directory(provider, start + 3, enabled_member, [])
+    restored = (await client.get(path, headers=gateway)).json()
+    assert restored["active"] is True and restored["generation"] != baseline["generation"]
+    replacement = await exchange(owner.id)
+    assert replacement.status_code == 200
+    claims = jwt.decode(replacement.json()["access_token"], options={"verify_signature": False})
+    assert claims["workload_generation"] == restored["generation"]
+
+    # A replica still running the previous schema writer cannot vouch for a workload generation.
+    with services.db.transaction() as connection:
+        connection.execute(
+            "UPDATE wecom_directory_members SET active_generation=0 WHERE subject=?", ("worker",)
+        )
+    assert (await client.get(path, headers=gateway)).json() == {"active": False}
+    repo.publish_wecom_directory(provider, start + 4, enabled_member, [])
+    assert (await client.get(path, headers=gateway)).json()["generation"] != restored["generation"]

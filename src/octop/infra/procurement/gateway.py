@@ -73,6 +73,7 @@ class ProcurementGateway:
     signing_key_file: str
     access_file: str
     ca_file: str | None
+    employee_id: int | None = None
 
     @classmethod
     def configured(cls, user_id: int) -> ProcurementGateway | None:
@@ -99,7 +100,15 @@ class ProcurementGateway:
             or not access
         ):
             raise ValueError("Incomplete procurement gateway configuration")
-        return cls(endpoint, issuer, client_id, key, access, os.getenv("OCTOP_PROCUREMENT_CA_FILE"))
+        return cls(
+            endpoint,
+            issuer,
+            client_id,
+            key,
+            access,
+            os.getenv("OCTOP_PROCUREMENT_CA_FILE"),
+            user_id if employee_file else None,
+        )
 
     @property
     def fingerprint(self) -> str:
@@ -192,6 +201,7 @@ class ProcurementGateway:
         context = ssl.create_default_context(cafile=self.ca_file)
         key = Path(self.signing_key_file).read_bytes()
         now = int(time.time())
+        ownership = {"employee_id": self.employee_id} if self.employee_id is not None else {}
         try:
             assertion = jwt.encode(
                 {
@@ -201,6 +211,7 @@ class ProcurementGateway:
                     "iat": now,
                     "exp": now + 30,
                     "jti": uuid.uuid4().hex,
+                    **ownership,
                 },
                 key,
                 algorithm="RS256",

@@ -418,9 +418,9 @@ class SsoRepo:
             if saved.rowcount != 1:
                 raise ValueError("WeCom directory configuration changed or a newer sync completed")
             previous = {
-                row["subject"]: int(row["active_since"])
+                row["subject"]: (int(row["active_since"]), int(row["active_generation"]))
                 for row in conn.execute(
-                    "SELECT subject, active_since FROM wecom_directory_members "
+                    "SELECT subject, active_since, active_generation FROM wecom_directory_members "
                     "WHERE provider_id=? AND enabled=1",
                     (provider.id,),
                 ).fetchall()
@@ -436,15 +436,17 @@ class SsoRepo:
                     (provider.id, department.id, department.parent_id, department.name),
                 )
             for subject, member in members.items():
+                active_since, generation = previous.get(subject, (now, started_at))
                 conn.execute(
                     "INSERT INTO wecom_directory_members"
-                    "(provider_id, subject, enabled, active_since, display_name, department_ids_json) "
-                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    "(provider_id, subject, enabled, active_since, active_generation, display_name, department_ids_json) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
                     (
                         provider.id,
                         subject,
                         int(member.enabled),
-                        previous.get(subject, now),
+                        active_since,
+                        generation or started_at,
                         member.display_name,
                         json.dumps(member.department_ids),
                     ),
@@ -459,30 +461,48 @@ class SsoRepo:
     ) -> bool:
         if provider.extra.get("directory_required") is not True:
             return True
+        row = self._active_wecom_member(provider, subject)
+        return row is not None and (session_started is None or session_started >= row[0])
+
+    def _active_wecom_member(
+        self, provider: SsoProviderRow, subject: str
+    ) -> tuple[int, int] | None:
         with self._db.connect() as conn:
             row = conn.execute(
-                "SELECT m.active_since FROM wecom_directory_snapshots s "
+                "SELECT m.active_since, m.active_generation FROM wecom_directory_snapshots s "
                 "JOIN wecom_directory_members m ON m.provider_id=s.provider_id "
                 "WHERE s.provider_id=? AND s.corp_id=? AND s.completed_at>=? "
                 "AND m.subject=? AND m.enabled=1",
                 (provider.id, provider.client_id, now_ts() - 3600, subject),
             ).fetchone()
-        return row is not None and (
-            session_started is None or session_started >= int(row["active_since"])
+        return (
+            (int(row["active_since"]), int(row["active_generation"])) if row is not None else None
         )
 
-    def wecom_user_allowed(self, user_id: int, session_started: int | None = None) -> bool:
-        provider = self.get_by_kind("wecom")
-        if provider is None or provider.extra.get("directory_required") is not True:
-            return True
+    def _wecom_subject(self, provider: SsoProviderRow, user_id: int) -> str | None:
         with self._db.connect() as conn:
             row = conn.execute(
                 "SELECT subject FROM user_sso_identities WHERE provider_id=? AND user_id=?",
                 (provider.id, user_id),
             ).fetchone()
-        return row is None or self.wecom_member_allowed(
-            provider, str(row["subject"]), session_started
-        )
+        return str(row["subject"]) if row is not None else None
+
+    def wecom_user_allowed(self, user_id: int, session_started: int | None = None) -> bool:
+        provider = self.get_by_kind("wecom")
+        if provider is None or provider.extra.get("directory_required") is not True:
+            return True
+        subject = self._wecom_subject(provider, user_id)
+        return subject is None or self.wecom_member_allowed(provider, subject, session_started)
+
+    def wecom_workload_generation(self, user_id: int) -> str | None:
+        provider = self.get_by_kind("wecom")
+        if provider is None or provider.extra.get("directory_required") is not True:
+            return "local"
+        subject = self._wecom_subject(provider, user_id)
+        if subject is None:
+            return "local"
+        member = self._active_wecom_member(provider, subject)
+        return str(member[1]) if member is not None and member[1] > 0 else None
 
     def create_login_state(
         self,

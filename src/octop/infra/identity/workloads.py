@@ -11,6 +11,7 @@ import sqlite3
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -48,6 +49,12 @@ CREATE INDEX IF NOT EXISTS ix_used_assertions_expiry ON used_assertions(expires_
 
 class CredentialRejected(Exception):
     """The supplied credential or requested audience could not be accepted."""
+
+
+@dataclass(frozen=True)
+class WorkloadPolicy:
+    owner_id: int
+    generation: str
 
 
 def _https_url(value: str) -> bool:
@@ -179,7 +186,7 @@ class WorkloadIdentity:
         client_id: str,
         assertion: str,
         now: int,
-        agent_enabled: Callable[[str], bool],
+        agent_policy: Callable[[str], WorkloadPolicy | None],
     ) -> dict[str, str | int]:
         with self._transaction() as conn:
             row = self._active_row(conn, client_id)
@@ -187,7 +194,12 @@ class WorkloadIdentity:
                 raise CredentialRejected
             key = self._load_client_key(row["public_key"])
             claims = self._verify_assertion(key, assertion, client_id, self.token_endpoint, now)
-            if not agent_enabled(row["agent_id"]):
+            policy = agent_policy(row["agent_id"])
+            expected_owner = claims.get("employee_id")
+            if policy is None or (
+                "employee_id" in claims
+                and (type(expected_owner) is not int or expected_owner != policy.owner_id)
+            ):
                 raise CredentialRejected
             conn.execute("DELETE FROM used_assertions WHERE expires_at <= ?", (now,))
             inserted = conn.execute(
@@ -209,6 +221,7 @@ class WorkloadIdentity:
                     "subject_type": "workload",
                     "agent_id": row["agent_id"],
                     "credential_ref": client_id,
+                    "workload_generation": policy.generation,
                 },
                 self._signing_key,
                 algorithm="RS256",
