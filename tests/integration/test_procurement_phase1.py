@@ -1,6 +1,7 @@
 """Human submission and immutable approval parameters at the Octop API."""
 
 import json
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
@@ -224,3 +225,56 @@ def test_procurement_uses_only_the_active_employees_unique_enrollment(monkeypatc
     path.write_text('{"1": {}, "1": {}}')
     with pytest.raises(ValueError, match="Duplicate employee"):
         ProcurementGateway.configured(1)
+
+
+async def test_erp_delegation_uses_the_employee_workload_and_https_consent(monkeypatch):
+    from octop.infra.procurement import gateway as module
+
+    consent_url = "https://erp.example/authorize?state=temporary"
+    response = {"state": "AWAITING_ERP", "authorizationUrl": consent_url, "account": "EMPLOYEE1"}
+
+    @asynccontextmanager
+    async def authorized(gateway):
+        assert gateway.employee_id == 42
+        yield None, "employee-token"
+
+    async def post(_, url, **options):
+        assert url == "https://mcp.example/modern/employee-delegation"
+        assert options["headers"]["Authorization"] == "Bearer employee-token"
+        assert options["json"] == {
+            "tool": "create_purchase_requisition",
+            "action": "START",
+            "state": None,
+            "code": None,
+        }
+        return response
+
+    monkeypatch.setattr(ProcurementGateway, "_authorized", authorized)
+    monkeypatch.setattr(module, "_post", post)
+    common = (
+        "https://mcp.example/modern",
+        "https://identity.example/identity",
+        "client",
+        "key",
+        "access",
+        None,
+    )
+    disabled = await ProcurementGateway(*common).delegation("STATUS", None, None)
+    assert disabled.state == "DISABLED"
+    employee = ProcurementGateway(*common, employee_id=42)
+    consent = await employee.delegation("START", None, None)
+    assert consent.authorization_url == consent_url and consent.account == "EMPLOYEE1"
+    response["authorizationUrl"] = "https://user@erp.example/authorize"
+    with pytest.raises(GatewayUnavailable):
+        await employee.delegation("START", None, None)
+
+
+async def test_invalid_delegation_requests_do_not_echo_oauth_codes(env):
+    client, _, admin = env
+    response = await client.post(
+        "/api/procurement/delegation",
+        headers=admin,
+        json={"action": "COMPLETE", "state": "state", "code": "private-oauth-code-" + "x" * 4096},
+    )
+    assert response.status_code == 422
+    assert "private-oauth-code-" not in response.text

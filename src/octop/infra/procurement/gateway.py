@@ -9,9 +9,12 @@ import re
 import ssl
 import time
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 import jwt
@@ -34,6 +37,9 @@ _RESULTS = {
     "WRITE_REQUEST_STALE": "STALE",
 }
 _MAX_REPLY = 65536
+_DELEGATION_STATES = frozenset(
+    {"DISABLED", "BLOCKED", "REQUIRED", "AWAITING_ERP", "ACTIVE", "RENEWABLE", "EXPIRED", "REVOKED"}
+)
 _OBSERVED_STATES = frozenset(
     {
         "PENDING",
@@ -63,6 +69,15 @@ class ProcurementObservation:
     approval_id: str
     receipt: dict[str, str] | None
     reconciliation: str | None
+
+
+@dataclass(frozen=True)
+class ProcurementDelegation:
+    state: str
+    account: str | None = None
+    expires_at: str | None = None
+    authorization_url: str | None = None
+    provider_revoked: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -137,7 +152,11 @@ class ProcurementGateway:
             raise GatewayUnavailable()
         data = result["structuredContent"]
         if result.get("isError") is True:
-            if data.get("code") == "EMPLOYEE_DELEGATION_REQUIRED":
+            if data.get("code") in (
+                "EMPLOYEE_DELEGATION_REQUIRED",
+                "EMPLOYEE_OAUTH_REQUIRED",
+                "EMPLOYEE_OAUTH_EXPIRED",
+            ):
                 raise DelegationRequired()
             state = _RESULTS.get(data.get("code")) if isinstance(data.get("code"), str) else None
             if state is None:
@@ -196,7 +215,52 @@ class ProcurementGateway:
             reconciliation,
         )
 
-    async def _rpc(self, method: str, name: str, params: dict[str, Any]) -> dict[str, Any]:
+    async def delegation(
+        self, action: str, state: str | None, code: str | None
+    ) -> ProcurementDelegation:
+        if self.employee_id is None:
+            return ProcurementDelegation("DISABLED")
+        async with self._authorized() as (client, access):
+            reply = await _post(
+                client,
+                self.endpoint + "/employee-delegation",
+                headers={"Authorization": f"Bearer {access}", "Accept": "application/json"},
+                json={"tool": _TOOL, "action": action, "state": state, "code": code},
+            )
+        result = reply.get("state")
+        account = reply.get("account")
+        expires = reply.get("expiresAt")
+        url = reply.get("authorizationUrl")
+        revoked = reply.get("providerRevoked")
+        if (
+            not isinstance(result, str)
+            or result not in _DELEGATION_STATES
+            or (account is not None and (not isinstance(account, str) or len(account) > 64))
+            or (expires is not None and (not isinstance(expires, str) or len(expires) > 40))
+            or (revoked is not None and not isinstance(revoked, bool))
+        ):
+            raise GatewayUnavailable()
+        if action == "START" and result == "AWAITING_ERP":
+            if (
+                not isinstance(url, str)
+                or len(url) > 2048
+                or any(c.isspace() or c == "\\" for c in url)
+            ):
+                raise GatewayUnavailable()
+            parsed = urlsplit(url)
+            if (
+                parsed.scheme != "https"
+                or not parsed.hostname
+                or parsed.username is not None
+                or parsed.fragment
+            ):
+                raise GatewayUnavailable()
+        elif url is not None:
+            raise GatewayUnavailable()
+        return ProcurementDelegation(result, account, expires, url, revoked)
+
+    @asynccontextmanager
+    async def _authorized(self) -> AsyncIterator[tuple[httpx.AsyncClient, str]]:
         token_endpoint = self.issuer + "/v1/token"
         context = ssl.create_default_context(cafile=self.ca_file)
         key = Path(self.signing_key_file).read_bytes()
@@ -241,6 +305,10 @@ class ProcurementGateway:
                 or not re.fullmatch(r"[A-Za-z0-9_.-]{1,8192}", access)
             ):
                 raise GatewayUnavailable()
+            yield client, access
+
+    async def _rpc(self, method: str, name: str, params: dict[str, Any]) -> dict[str, Any]:
+        async with self._authorized() as (client, access):
             call_id = uuid.uuid4().hex
             reply = await _post(
                 client,

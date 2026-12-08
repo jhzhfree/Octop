@@ -85,6 +85,21 @@ export interface ProcurementStatus {
   cost_centers: string[];
   requests: ProcurementRequest[];
 }
+export interface ProcurementDelegation {
+  state:
+    | "DISABLED"
+    | "BLOCKED"
+    | "REQUIRED"
+    | "AWAITING_ERP"
+    | "ACTIVE"
+    | "RENEWABLE"
+    | "EXPIRED"
+    | "REVOKED";
+  account: string | null;
+  expires_at: string | null;
+  authorization_url: string | null;
+  provider_revoked: boolean | null;
+}
 
 export const procurementApi = {
   status: (signal: AbortSignal) =>
@@ -101,6 +116,16 @@ export const procurementApi = {
   refresh: (id: string) =>
     request<ProcurementRequest>(`/procurement/requests/${id}/refresh`, {
       method: "POST",
+    }),
+  delegation: (
+    action: "STATUS" | "START" | "COMPLETE" | "REVOKE",
+    callback?: { state: string; code: string },
+    signal?: AbortSignal,
+  ) =>
+    request<ProcurementDelegation>("/procurement/delegation", {
+      method: "POST",
+      body: JSON.stringify({ action, ...callback }),
+      signal,
     }),
 };
 

@@ -15,6 +15,7 @@ import {
 import { useTranslation } from "react-i18next";
 import {
   procurementApi,
+  type ProcurementDelegation,
   type ProcurementDraft,
   type ProcurementRequest,
   type ProcurementStatus,
@@ -35,6 +36,10 @@ export default function ProcurementPanel() {
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState(false);
+  const [delegation, setDelegation] = useState<ProcurementDelegation>();
+  const [delegationNotice, setDelegationNotice] = useState<
+    "failed" | "unconfirmed"
+  >();
   const currency = new Intl.NumberFormat(i18n.language, {
     style: "currency",
     currency: "CNY",
@@ -53,16 +58,77 @@ export default function ProcurementPanel() {
     return () => abort.abort();
   }, [refresh]);
 
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const state = url.searchParams.get("state");
+    const code = url.searchParams.get("code");
+    if (!state || (!code && !url.searchParams.has("error"))) return;
+    for (const key of [
+      "state",
+      "code",
+      "error",
+      "error_description",
+      "error_uri",
+    ]) {
+      url.searchParams.delete(key);
+    }
+    window.history.replaceState(window.history.state, "", url);
+    if (!code) {
+      queueMicrotask(() => setDelegationNotice("failed"));
+      return;
+    }
+    void procurementApi.delegation("COMPLETE", { state, code }).then(
+      (next) => {
+        setDelegation(next);
+        setRefresh((previous) => previous + 1);
+      },
+      () => setDelegationNotice("failed"),
+    );
+  }, []);
+
+  const enabled = data?.enabled;
+  useEffect(() => {
+    if (!enabled) return;
+    const abort = new AbortController();
+    void procurementApi.delegation("STATUS", undefined, abort.signal).then(
+      (next) => {
+        if (!abort.signal.aborted) setDelegation(next);
+      },
+      () => {
+        if (!abort.signal.aborted) setDelegationNotice("failed");
+      },
+    );
+    return () => abort.abort();
+  }, [enabled, refresh]);
+
+  async function authorize(action: "START" | "REVOKE") {
+    setBusy(action);
+    setDelegationNotice(undefined);
+    try {
+      const next = await procurementApi.delegation(action);
+      if (action === "START" && next.authorization_url) {
+        window.location.assign(next.authorization_url);
+        return;
+      }
+      setDelegation(next);
+      if (next.provider_revoked === false) setDelegationNotice("unconfirmed");
+    } catch {
+      setDelegationNotice("failed");
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function mutate(id: string, action: () => Promise<unknown>) {
     setBusy(id);
     setError(false);
     try {
       await action();
-      setRefresh((previous) => previous + 1);
     } catch {
       setError(true);
     } finally {
       setBusy("");
+      setRefresh((previous) => previous + 1);
     }
   }
 
@@ -75,6 +141,43 @@ export default function ProcurementPanel() {
       {data?.enabled && (
         <>
           <p>{t("procurement.reviewHint")}</p>
+          {delegationNotice && (
+            <Alert
+              showIcon
+              type={delegationNotice === "failed" ? "error" : "warning"}
+              message={t(`procurement.delegation.${delegationNotice}`)}
+            />
+          )}
+          {delegation && delegation.state !== "DISABLED" && (
+            <Space wrap size="middle" style={{ marginBottom: 16 }}>
+              <span>{t("procurement.delegation.title")}</span>
+              <Tag>
+                {t(`procurement.delegation.states.${delegation.state}`)}
+              </Tag>
+              {delegation.account && <span>{delegation.account}</span>}
+              {delegation.state === "ACTIVE" ||
+              delegation.state === "RENEWABLE" ? (
+                <Popconfirm
+                  title={t("procurement.delegation.confirmRevoke")}
+                  onConfirm={() => authorize("REVOKE")}
+                >
+                  <Button disabled={Boolean(busy)}>
+                    {t("procurement.delegation.revoke")}
+                  </Button>
+                </Popconfirm>
+              ) : (
+                delegation.state !== "BLOCKED" && (
+                  <Button
+                    type="primary"
+                    disabled={Boolean(busy)}
+                    onClick={() => void authorize("START")}
+                  >
+                    {t("procurement.delegation.authorize")}
+                  </Button>
+                )
+              )}
+            </Space>
+          )}
           <Form
             form={form}
             layout="vertical"

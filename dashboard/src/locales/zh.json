@@ -7177,6 +7177,23 @@
     "toolListEmpty": "尚未获取工具列表，点击上方「获取工具列表」。"
   },
   "procurement": {
+    "delegation": {
+      "title": "个人 ERP 授权",
+      "authorize": "前往 ERP 授权",
+      "revoke": "撤销授权",
+      "confirmRevoke": "撤销后，尚未执行的采购审批将失效。确定撤销个人授权？",
+      "failed": "ERP 授权操作未完成，请核对已批准的 ERP 账号后重试。",
+      "unconfirmed": "本地授权已撤销，ERP 尚未确认撤销。",
+      "states": {
+        "BLOCKED": "待管理员分配账号",
+        "REQUIRED": "待本人授权",
+        "AWAITING_ERP": "待 ERP 确认",
+        "ACTIVE": "已授权",
+        "RENEWABLE": "使用时自动续期",
+        "EXPIRED": "授权已到期",
+        "REVOKED": "授权已撤销"
+      }
+    },
     "title": "采购请购",
     "reviewHint": "草稿提交后由独立审核人在 enterprise-mcp 审批。审批完成后，从同一条记录继续写入 ERP。",
     "center": "成本中心",

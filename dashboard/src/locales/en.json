@@ -7177,6 +7177,23 @@
     "toolListEmpty": "No tools fetched yet — use “Fetch tools” above."
   },
   "procurement": {
+    "delegation": {
+      "title": "Personal ERP access",
+      "authorize": "Authorize in ERP",
+      "revoke": "Revoke access",
+      "confirmRevoke": "Revoke personal access and invalidate procurement approvals awaiting execution?",
+      "failed": "ERP authorization could not be completed. Check the approved ERP account and try again.",
+      "unconfirmed": "Local access was revoked. ERP has not confirmed revocation.",
+      "states": {
+        "BLOCKED": "Account assignment needed",
+        "REQUIRED": "Authorization needed",
+        "AWAITING_ERP": "Waiting for ERP confirmation",
+        "ACTIVE": "Authorized",
+        "RENEWABLE": "Renews when used",
+        "EXPIRED": "Authorization expired",
+        "REVOKED": "Access revoked"
+      }
+    },
     "title": "Purchase requisitions",
     "reviewHint": "An independent reviewer approves the request in enterprise-mcp. Resume the same request to submit it to ERP.",
     "center": "Cost center",

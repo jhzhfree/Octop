@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from collections.abc import Callable, Coroutine
+from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 
 from octop.api.deps import current_user, get_server, require_database
@@ -14,6 +18,7 @@ from octop.infra.knowledge.external.types import ExternalSourceError
 from octop.infra.procurement.gateway import (
     DelegationRequired,
     GatewayUnavailable,
+    ProcurementDelegation,
     ProcurementGateway,
 )
 from octop.infra.procurement.repo import REFRESHABLE, TERMINAL, ProcurementRequests, public_request
@@ -23,12 +28,36 @@ from octop.infra.users.identity import User
 router = APIRouter()
 
 
+class _DelegationRoute(APIRoute):
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+
+        async def handle(request: Request) -> Response:
+            try:
+                return await handler(request)
+            except RequestValidationError:
+                return JSONResponse(
+                    {"detail": "Invalid ERP authorization request"}, status_code=422
+                )
+
+        return handle
+
+
+delegation_router = APIRouter(route_class=_DelegationRoute)
+
+
 class ProcurementDraft(BaseModel):
     cost_center: str = Field(min_length=1, max_length=64)
     item_code: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
     quantity: int = Field(ge=1, le=10_000, strict=True)
     amount_minor: int = Field(ge=1, le=1_000_000_000, strict=True)
     reason: str = Field(min_length=1, max_length=256)
+
+
+class DelegationRequest(BaseModel):
+    action: Literal["STATUS", "START", "COMPLETE", "REVOKE"]
+    state: str | None = Field(default=None, max_length=128)
+    code: str | None = Field(default=None, max_length=4096)
 
 
 def _config(user: User) -> tuple[ProcurementGateway | None, list[str]]:
@@ -69,6 +98,25 @@ def list_requests(
         "cost_centers": centers,
         "requests": _requests(server).list(user.id, centers),
     }
+
+
+@delegation_router.post("/delegation", summary="Manage the signed-in employee's ERP authorization")
+async def delegation(
+    form: DelegationRequest,
+    user: User = Depends(current_user),
+) -> ProcurementDelegation:
+    gateway, centers = _config(user)
+    if gateway is None or gateway.employee_id is None or not centers:
+        if form.action == "STATUS":
+            return ProcurementDelegation("DISABLED")
+        raise HTTPException(404, "Employee ERP authorization is unavailable")
+    try:
+        return await gateway.delegation(form.action, form.state, form.code)
+    except (GatewayUnavailable, OSError, ValueError) as exc:
+        raise HTTPException(502, "The ERP authorization request could not be completed") from exc
+
+
+router.include_router(delegation_router)
 
 
 @router.post("/requests", status_code=201)
