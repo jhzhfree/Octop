@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 const { delegation, status } = vi.hoisted(() => ({
@@ -14,7 +14,9 @@ import ProcurementPanel from "./ProcurementPanel";
 
 afterEach(() => {
   window.history.replaceState(null, "", "/");
-  vi.clearAllMocks();
+  delegation.mockReset();
+  status.mockReset();
+  vi.useRealTimers();
 });
 
 it("removes callback credentials and completes consent once for the signed-in employee", async () => {
@@ -50,4 +52,36 @@ it("removes callback credentials and completes consent once for the signed-in em
   expect(
     screen.getByText("procurement.delegation.states.ACTIVE"),
   ).toBeVisible();
+});
+
+it("polls ERP revocation status and enables a new authorization after confirmation", async () => {
+  vi.useFakeTimers();
+  status.mockResolvedValue({ enabled: true, cost_centers: [], requests: [] });
+  delegation
+    .mockResolvedValueOnce({ state: "REVOKED", provider_revocation: "PENDING" })
+    .mockRejectedValueOnce(new Error("temporary gateway outage"))
+    .mockResolvedValueOnce({
+      state: "REVOKED",
+      provider_revocation: "CONFIRMED",
+    });
+
+  await act(async () => {
+    render(<ProcurementPanel />);
+  });
+  const authorize = screen.getByRole("button", {
+    name: "procurement.delegation.authorize",
+  });
+  expect(authorize).toBeDisabled();
+  expect(
+    screen.getByText("procurement.delegation.revocation.PENDING"),
+  ).toBeVisible();
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(authorize).toBeDisabled();
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(
+    screen.getByText("procurement.delegation.revocation.CONFIRMED"),
+  ).toBeVisible();
+  expect(authorize).toBeEnabled();
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(delegation).toHaveBeenCalledTimes(3);
 });

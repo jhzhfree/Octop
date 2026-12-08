@@ -87,8 +87,10 @@ export default function ProcurementPanel() {
   }, []);
 
   const enabled = data?.enabled;
+  const changingConsent = busy === "START" || busy === "REVOKE";
+  const revocation = delegation?.provider_revocation;
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || changingConsent) return;
     const abort = new AbortController();
     void procurementApi.delegation("STATUS", undefined, abort.signal).then(
       (next) => {
@@ -99,7 +101,31 @@ export default function ProcurementPanel() {
       },
     );
     return () => abort.abort();
-  }, [enabled, refresh]);
+  }, [enabled, refresh, changingConsent]);
+
+  useEffect(() => {
+    if (!enabled || revocation !== "PENDING" || changingConsent) return;
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const check = async () => {
+      try {
+        const next = await procurementApi.delegation(
+          "STATUS",
+          undefined,
+          abort.signal,
+        );
+        if (!abort.signal.aborted) setDelegation(next);
+      } catch {
+        // The last known status remains visible while the gateway reconnects.
+      }
+      if (!abort.signal.aborted) timer = setTimeout(check, 5000);
+    };
+    timer = setTimeout(check, 5000);
+    return () => {
+      abort.abort();
+      clearTimeout(timer);
+    };
+  }, [enabled, revocation, changingConsent]);
 
   async function authorize(action: "START" | "REVOKE") {
     setBusy(action);
@@ -111,7 +137,9 @@ export default function ProcurementPanel() {
         return;
       }
       setDelegation(next);
-      if (next.provider_revoked === false) setDelegationNotice("unconfirmed");
+      if (next.provider_revoked === false && !next.provider_revocation) {
+        setDelegationNotice("unconfirmed");
+      }
     } catch {
       setDelegationNotice("failed");
     } finally {
@@ -148,6 +176,13 @@ export default function ProcurementPanel() {
               message={t(`procurement.delegation.${delegationNotice}`)}
             />
           )}
+          {revocation && (
+            <Alert
+              showIcon
+              type={revocation === "ATTENTION" ? "warning" : "info"}
+              message={t(`procurement.delegation.revocation.${revocation}`)}
+            />
+          )}
           {delegation && delegation.state !== "DISABLED" && (
             <Space wrap size="middle" style={{ marginBottom: 16 }}>
               <span>{t("procurement.delegation.title")}</span>
@@ -169,7 +204,7 @@ export default function ProcurementPanel() {
                 delegation.state !== "BLOCKED" && (
                   <Button
                     type="primary"
-                    disabled={Boolean(busy)}
+                    disabled={Boolean(busy) || revocation === "PENDING"}
                     onClick={() => void authorize("START")}
                   >
                     {t("procurement.delegation.authorize")}

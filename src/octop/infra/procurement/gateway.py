@@ -78,6 +78,7 @@ class ProcurementDelegation:
     expires_at: str | None = None
     authorization_url: str | None = None
     provider_revoked: bool | None = None
+    provider_revocation: str | None = None
 
 
 @dataclass(frozen=True)
@@ -232,12 +233,20 @@ class ProcurementGateway:
         expires = reply.get("expiresAt")
         url = reply.get("authorizationUrl")
         revoked = reply.get("providerRevoked")
+        revocation = reply.get("providerRevocation")
         if (
             not isinstance(result, str)
             or result not in _DELEGATION_STATES
             or (account is not None and (not isinstance(account, str) or len(account) > 64))
             or (expires is not None and (not isinstance(expires, str) or len(expires) > 40))
             or (revoked is not None and not isinstance(revoked, bool))
+            or (
+                revocation is not None
+                and (
+                    not isinstance(revocation, str)
+                    or revocation not in {"PENDING", "CONFIRMED", "ATTENTION"}
+                )
+            )
         ):
             raise GatewayUnavailable()
         if action == "START" and result == "AWAITING_ERP":
@@ -257,7 +266,7 @@ class ProcurementGateway:
                 raise GatewayUnavailable()
         elif url is not None:
             raise GatewayUnavailable()
-        return ProcurementDelegation(result, account, expires, url, revoked)
+        return ProcurementDelegation(result, account, expires, url, revoked, revocation)
 
     @asynccontextmanager
     async def _authorized(self) -> AsyncIterator[tuple[httpx.AsyncClient, str]]:

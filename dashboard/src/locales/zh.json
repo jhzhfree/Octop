@@ -7184,6 +7184,11 @@
       "confirmRevoke": "撤销后，尚未执行的采购审批将失效。确定撤销个人授权？",
       "failed": "ERP 授权操作未完成，请核对已批准的 ERP 账号后重试。",
       "unconfirmed": "本地授权已撤销，ERP 尚未确认撤销。",
+      "revocation": {
+        "PENDING": "本地授权已停用。网关正在等待 ERP 确认撤销，并会自动重试。",
+        "CONFIRMED": "ERP 已确认撤销。",
+        "ATTENTION": "ERP 撤权未能确认。请联系管理员在 ERP 中核查旧授权。"
+      },
       "states": {
         "BLOCKED": "待管理员分配账号",
         "REQUIRED": "待本人授权",

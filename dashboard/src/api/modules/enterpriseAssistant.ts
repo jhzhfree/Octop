@@ -99,6 +99,7 @@ export interface ProcurementDelegation {
   expires_at: string | null;
   authorization_url: string | null;
   provider_revoked: boolean | null;
+  provider_revocation: "PENDING" | "CONFIRMED" | "ATTENTION" | null;
 }
 
 export const procurementApi = {

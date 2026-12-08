@@ -7184,6 +7184,11 @@
       "confirmRevoke": "Revoke personal access and invalidate procurement approvals awaiting execution?",
       "failed": "ERP authorization could not be completed. Check the approved ERP account and try again.",
       "unconfirmed": "Local access was revoked. ERP has not confirmed revocation.",
+      "revocation": {
+        "PENDING": "Local access is disabled. The gateway will keep retrying until ERP confirms revocation or the retry window ends.",
+        "CONFIRMED": "ERP confirmed revocation.",
+        "ATTENTION": "ERP revocation could not be confirmed. Ask an administrator to review the previous authorization in ERP."
+      },
       "states": {
         "BLOCKED": "Account assignment needed",
         "REQUIRED": "Authorization needed",
