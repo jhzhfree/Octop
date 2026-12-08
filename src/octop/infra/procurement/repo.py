@@ -9,7 +9,10 @@ from typing import Any
 
 from octop.infra.db.pool import DatabasePool
 
-TERMINAL = frozenset({"SUCCEEDED", "REJECTED", "UNKNOWN", "EXPIRED", "RECONCILED", "CONFLICT"})
+TERMINAL = frozenset(
+    {"SUCCEEDED", "REJECTED", "UNKNOWN", "EXPIRED", "RECONCILED", "CONFLICT", "STALE"}
+)
+REFRESHABLE = frozenset({"DRAFT", "PENDING", "APPROVED", "EXECUTING", "UNKNOWN", "STALE"})
 
 
 class ProcurementRequests:
@@ -60,20 +63,27 @@ class ProcurementRequests:
         state: str,
         approval_id: str | None,
         receipt: dict[str, str] | None,
+        reconciliation: str | None = None,
     ) -> None:
         with self._db.transaction() as conn:
             conn.execute(
-                "UPDATE procurement_requests SET state=?, approval_id=COALESCE(?,approval_id), receipt_json=? "
+                "UPDATE procurement_requests SET state=?, approval_id=COALESCE(?,approval_id), "
+                "receipt_json=?, reconciliation=? "
                 "WHERE owner_id=? AND request_id=? "
-                "AND (state NOT IN ('SUCCEEDED','REJECTED','UNKNOWN','EXPIRED','RECONCILED','CONFLICT') "
-                "OR (?='SUCCEEDED' AND state='UNKNOWN')) "
-                "AND NOT (state='EXECUTING' AND ?='PENDING')",
+                "AND (approval_id IS NULL OR approval_id=COALESCE(?,approval_id)) "
+                "AND (state IN ('DRAFT','PENDING','APPROVED','EXECUTING') "
+                "OR (state IN ('UNKNOWN','STALE') AND ? IN ('SUCCEEDED','RECONCILED'))) "
+                "AND NOT (state='APPROVED' AND ?='PENDING') "
+                "AND NOT (state='EXECUTING' AND ? IN ('PENDING','APPROVED','STALE'))",
                 (
                     state,
                     approval_id,
                     json.dumps(receipt) if receipt else None,
+                    reconciliation,
                     user_id,
                     request_id,
+                    approval_id,
+                    state,
                     state,
                     state,
                 ),
@@ -89,4 +99,5 @@ def public_request(row: dict[str, Any]) -> dict[str, Any]:
         "approval_id": row["approval_id"],
         "created_at": row["created_at"],
         "receipt": json.loads(row["receipt_json"]) if row["receipt_json"] else None,
+        "reconciliation": row["reconciliation"],
     }

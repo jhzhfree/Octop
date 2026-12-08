@@ -8,6 +8,7 @@ import {
   InputNumber,
   Popconfirm,
   Select,
+  Space,
   Table,
   Tag,
 } from "antd";
@@ -19,13 +20,12 @@ import {
   type ProcurementStatus,
 } from "../../api/modules/enterpriseAssistant";
 
-const terminalStates = new Set([
-  "SUCCEEDED",
-  "REJECTED",
-  "EXPIRED",
+const advanceStates = new Set(["DRAFT", "PENDING", "APPROVED"]);
+const refreshStates = new Set([
+  ...advanceStates,
+  "EXECUTING",
   "UNKNOWN",
-  "RECONCILED",
-  "CONFLICT",
+  "STALE",
 ]);
 
 export default function ProcurementPanel() {
@@ -153,7 +153,11 @@ export default function ProcurementPanel() {
               {
                 title: t("procurement.state"),
                 render: (_, row) => (
-                  <Tag>{t("procurement.states." + row.state)}</Tag>
+                  <Tag>
+                    {row.reconciliation
+                      ? t("procurement.reconciliation." + row.reconciliation)
+                      : t("procurement.states." + row.state)}
+                  </Tag>
                 ),
               },
               {
@@ -164,31 +168,46 @@ export default function ProcurementPanel() {
                   row.request_id,
               },
               {
-                key: "advance",
-                render: (_, row) =>
-                  !terminalStates.has(row.state) && (
-                    <Popconfirm
-                      title={t(
-                        row.state === "DRAFT"
-                          ? "procurement.submitConfirm"
-                          : "procurement.resumeConfirm",
-                      )}
-                      onConfirm={() =>
-                        mutate(row.request_id, () =>
-                          procurementApi.advance(row.request_id),
-                        )
-                      }
-                      disabled={Boolean(busy)}
-                    >
-                      <Button type="primary" disabled={Boolean(busy)}>
-                        {t(
-                          row.state === "DRAFT"
-                            ? "procurement.submit"
-                            : "procurement.resume",
-                        )}
+                key: "actions",
+                render: (_, row) => (
+                  <Space wrap>
+                    {refreshStates.has(row.state) && (
+                      <Button
+                        disabled={Boolean(busy)}
+                        onClick={() =>
+                          void mutate(row.request_id, () =>
+                            procurementApi.refresh(row.request_id),
+                          )
+                        }
+                      >
+                        {t("procurement.refresh")}
                       </Button>
-                    </Popconfirm>
-                  ),
+                    )}
+                    {advanceStates.has(row.state) && (
+                      <Popconfirm
+                        title={t(
+                          row.state === "DRAFT"
+                            ? "procurement.submitConfirm"
+                            : "procurement.resumeConfirm",
+                        )}
+                        onConfirm={() =>
+                          mutate(row.request_id, () =>
+                            procurementApi.advance(row.request_id),
+                          )
+                        }
+                        disabled={Boolean(busy)}
+                      >
+                        <Button type="primary" disabled={Boolean(busy)}>
+                          {t(
+                            row.state === "DRAFT"
+                              ? "procurement.submit"
+                              : "procurement.resume",
+                          )}
+                        </Button>
+                      </Popconfirm>
+                    )}
+                  </Space>
+                ),
               },
             ]}
           />

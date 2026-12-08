@@ -1,13 +1,19 @@
 """Human submission and immutable approval parameters at the Octop API."""
 
+import json
 from types import SimpleNamespace
 
+import pytest
+
+from octop.infra.procurement.gateway import (
+    GatewayUnavailable,
+    ProcurementGateway,
+    ProcurementObservation,
+)
 from tests.support.auth import auth_header
 
 
 async def test_employee_procurement_keeps_submission_identity_and_request_id(env, monkeypatch):
-    from octop.infra.procurement.gateway import ProcurementGateway
-
     client, server, admin = env
     employee = await server.user_manager.create(
         username="purchaser", password="TestPass12", role="user"
@@ -64,3 +70,122 @@ async def test_employee_procurement_keeps_submission_identity_and_request_id(env
     assert len(submissions) == 2
     assert submissions[0]["requested_by"] == str(employee.id)
     assert submissions[0]["request_key"] == identifier
+
+
+@pytest.mark.parametrize("outcome", ["APPLIED", "NOT_APPLIED"])
+async def test_employee_can_refresh_reconciliation_without_reexecuting(env, monkeypatch, outcome):
+    client, server, admin = env
+    employee = await server.user_manager.create(
+        username="purchaser", password="TestPass12", role="user"
+    )
+    auth = await auth_header(client, username="purchaser")
+    writes = []
+    reads = []
+    cost_centers = ["CC-OPS"]
+    approval_id = "d0a31c9f-fd83-40c4-a527-f2762558b879"
+    observed = None
+
+    async def run(arguments):
+        writes.append(arguments)
+        return "UNKNOWN", approval_id, None
+
+    async def status(key, asset):
+        reads.append((key, asset))
+        return observed
+
+    gateway = SimpleNamespace(
+        fingerprint="gateway-a",
+        allowed_centers=lambda user_id: cost_centers if user_id == employee.id else [],
+        run=run,
+        status=status,
+    )
+    monkeypatch.setattr(ProcurementGateway, "configured", lambda: gateway)
+    root = "/api/procurement"
+    created = await client.post(
+        root + "/requests",
+        headers=auth,
+        json={
+            "cost_center": "CC-OPS",
+            "item_code": "MONITOR-27",
+            "quantity": 3,
+            "amount_minor": 680000,
+            "reason": "Replacement monitors",
+        },
+    )
+    assert created.status_code == 201, created.text
+    key = created.json()["request_id"]
+    refresh = f"{root}/requests/{key}/refresh"
+    advance = f"{root}/requests/{key}/advance"
+    assert (await client.post(refresh, headers=auth)).json()["state"] == "DRAFT"
+    assert not writes
+    assert (await client.post(advance, headers=auth)).json()["state"] == "UNKNOWN"
+    assert len(writes) == 1
+
+    assert (await client.post(refresh, headers=admin)).status_code == 404
+    cost_centers.clear()
+    assert (await client.post(refresh, headers=auth)).status_code == 404
+    cost_centers.append("CC-OPS")
+    observed = ProcurementObservation("PENDING", approval_id, None, None)
+    assert (await client.post(refresh, headers=auth)).json()["state"] == "UNKNOWN"
+    observed = ProcurementObservation(
+        "RECONCILED", "dddddddd-dddd-4ddd-8ddd-dddddddddddd", None, outcome
+    )
+    assert (await client.post(refresh, headers=auth)).status_code == 409
+
+    observed = ProcurementObservation("RECONCILED", approval_id, None, outcome)
+    refreshed = await client.post(refresh, headers=auth)
+    assert refreshed.status_code == 200, refreshed.text
+    assert refreshed.json()["state"] == "RECONCILED"
+    assert refreshed.json()["reconciliation"] == outcome
+    assert refreshed.json()["receipt"] is None
+    assert (await client.post(refresh, headers=auth)).json() == refreshed.json()
+    assert (await client.post(advance, headers=auth)).json() == refreshed.json()
+    assert (await client.get(root, headers=auth)).json()["requests"] == [refreshed.json()]
+    assert len(writes) == 1
+    assert reads == [(key, "CC-OPS")] * 4
+
+
+async def test_gateway_status_is_bound_to_the_request_uri_tool_and_asset(monkeypatch):
+    key = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    approval = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    uri = "emp://write-requests/status?key=" + key
+    observed = {
+        "id": approval,
+        "tool": "create_purchase_requisition",
+        "asset": "CC-OPS",
+        "state": "RECONCILED",
+        "reconciliation": "APPLIED",
+    }
+
+    async def rpc(_gateway, method, name, params):
+        assert (method, name, params) == ("resources/read", uri, {"uri": uri})
+        return {
+            "result": {
+                "contents": [
+                    {"uri": uri, "mimeType": "application/json", "text": json.dumps(observed)}
+                ]
+            }
+        }
+
+    monkeypatch.setattr(ProcurementGateway, "_rpc", rpc)
+    gateway = ProcurementGateway(
+        "https://mcp.example/modern",
+        "https://identity.example/identity",
+        "workload",
+        "key",
+        "access",
+        None,
+    )
+    assert await gateway.status(key, "CC-OPS") == ProcurementObservation(
+        "RECONCILED", approval, None, "APPLIED"
+    )
+    for field, invalid in (
+        ("asset", "CC-HR"),
+        ("tool", "update_employee"),
+        ("reconciliation", "UNVERIFIED"),
+    ):
+        original = observed[field]
+        observed[field] = invalid
+        with pytest.raises(GatewayUnavailable):
+            await gateway.status(key, "CC-OPS")
+        observed[field] = original

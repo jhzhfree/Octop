@@ -20,6 +20,7 @@ from octop.infra.identity.workloads import ASSERTION_TYPE
 from octop.infra.knowledge.external.http import validate_endpoint
 
 _TOOL = "create_purchase_requisition"
+_STATUS_URI = "emp://write-requests/status?key="
 _PROTOCOL = "2026-07-28"
 _CENTER = re.compile(r"[A-Z0-9][A-Z0-9_-]{0,63}")
 _RESULTS = {
@@ -30,12 +31,34 @@ _RESULTS = {
     "WRITE_OUTCOME_UNKNOWN": "UNKNOWN",
     "WRITE_RECONCILED": "RECONCILED",
     "WRITE_KEY_CONFLICT": "CONFLICT",
+    "WRITE_REQUEST_STALE": "STALE",
 }
 _MAX_REPLY = 65536
+_OBSERVED_STATES = frozenset(
+    {
+        "PENDING",
+        "APPROVED",
+        "REJECTED",
+        "EXECUTING",
+        "SUCCEEDED",
+        "UNKNOWN",
+        "RECONCILED",
+        "EXPIRED",
+        "STALE",
+    }
+)
 
 
 class GatewayUnavailable(Exception):
     """The gateway response cannot establish the current workflow state."""
+
+
+@dataclass(frozen=True)
+class ProcurementObservation:
+    state: str
+    approval_id: str
+    receipt: dict[str, str] | None
+    reconciliation: str | None
 
 
 @dataclass(frozen=True)
@@ -88,6 +111,70 @@ class ProcurementGateway:
         return sorted(set(allowed))
 
     async def run(self, arguments: dict[str, Any]) -> tuple[str, str | None, dict[str, str] | None]:
+        reply = await self._rpc("tools/call", _TOOL, {"name": _TOOL, "arguments": arguments})
+        result = reply.get("result")
+        if not isinstance(result, dict) or not isinstance(result.get("structuredContent"), dict):
+            raise GatewayUnavailable()
+        data = result["structuredContent"]
+        if result.get("isError") is True:
+            state = _RESULTS.get(data.get("code")) if isinstance(data.get("code"), str) else None
+            if state is None:
+                raise GatewayUnavailable()
+            return state, _uuid(data.get("write_request_id")), None
+        return "SUCCEEDED", None, _receipt(data, arguments["asset_id"])
+
+    async def status(self, request_key: str, asset: str) -> ProcurementObservation | None:
+        uri = _STATUS_URI + request_key
+        reply = await self._rpc("resources/read", uri, {"uri": uri})
+        error = reply.get("error")
+        if isinstance(error, dict) and error.get("code") == -32002:
+            return None
+        result = reply.get("result")
+        contents = result.get("contents") if isinstance(result, dict) else None
+        if (
+            not isinstance(contents, list)
+            or len(contents) != 1
+            or not isinstance(contents[0], dict)
+        ):
+            raise GatewayUnavailable()
+        content = contents[0]
+        if (
+            content.get("uri") != uri
+            or content.get("mimeType") != "application/json"
+            or not isinstance(content.get("text"), str)
+        ):
+            raise GatewayUnavailable()
+        try:
+            observed = json.loads(content["text"])
+        except ValueError as exc:
+            raise GatewayUnavailable() from exc
+        if (
+            not isinstance(observed, dict)
+            or observed.get("asset") != asset
+            or observed.get("tool") != _TOOL
+        ):
+            raise GatewayUnavailable()
+        approval = _uuid(observed.get("id"))
+        state = observed.get("state")
+        reconciliation = observed.get("reconciliation")
+        if not approval or not isinstance(state, str) or state not in _OBSERVED_STATES:
+            raise GatewayUnavailable()
+        if state == "RECONCILED":
+            if reconciliation not in ("APPLIED", "NOT_APPLIED"):
+                raise GatewayUnavailable()
+        elif reconciliation is not None:
+            raise GatewayUnavailable()
+        receipt = observed.get("receipt")
+        if receipt is not None and state != "SUCCEEDED":
+            raise GatewayUnavailable()
+        return ProcurementObservation(
+            state,
+            approval,
+            _receipt(receipt, asset) if receipt is not None else None,
+            reconciliation,
+        )
+
+    async def _rpc(self, method: str, name: str, params: dict[str, Any]) -> dict[str, Any]:
         token_endpoint = self.issuer + "/v1/token"
         context = ssl.create_default_context(cafile=self.ca_file)
         key = Path(self.signing_key_file).read_bytes()
@@ -136,18 +223,17 @@ class ProcurementGateway:
                 self.endpoint,
                 headers={
                     "Authorization": f"Bearer {access}",
-                    "Mcp-Method": "tools/call",
-                    "Mcp-Name": _TOOL,
+                    "Mcp-Method": method,
+                    "Mcp-Name": name,
                     "MCP-Protocol-Version": _PROTOCOL,
                     "Accept": "application/json, text/event-stream",
                 },
                 json={
                     "jsonrpc": "2.0",
                     "id": call_id,
-                    "method": "tools/call",
+                    "method": method,
                     "params": {
-                        "name": _TOOL,
-                        "arguments": arguments,
+                        **params,
                         "_meta": {
                             "io.modelcontextprotocol/protocolVersion": _PROTOCOL,
                             "io.modelcontextprotocol/clientCapabilities": {},
@@ -157,27 +243,22 @@ class ProcurementGateway:
             )
         if reply.get("jsonrpc") != "2.0" or reply.get("id") != call_id:
             raise GatewayUnavailable()
-        result = reply.get("result")
-        if not isinstance(result, dict) or not isinstance(result.get("structuredContent"), dict):
-            raise GatewayUnavailable()
-        data = result["structuredContent"]
-        if result.get("isError") is True:
-            state = _RESULTS.get(data.get("code")) if isinstance(data.get("code"), str) else None
-            request_id = data.get("write_request_id")
-            if state is None:
-                raise GatewayUnavailable()
-            return state, _uuid(request_id), None
-        requisition_id = data.get("requisition_id")
-        status = data.get("status")
-        if (
-            data.get("asset_id") != arguments["asset_id"]
-            or not isinstance(requisition_id, str)
-            or not 1 <= len(requisition_id) <= 128
-            or not isinstance(status, str)
-            or not 1 <= len(status) <= 32
-        ):
-            raise GatewayUnavailable()
-        return "SUCCEEDED", None, {"requisition_id": requisition_id, "status": status}
+        return reply
+
+
+def _receipt(data: Any, asset: str) -> dict[str, str]:
+    if not isinstance(data, dict) or data.get("asset_id") != asset:
+        raise GatewayUnavailable()
+    requisition_id = data.get("requisition_id")
+    status = data.get("status")
+    if (
+        not isinstance(requisition_id, str)
+        or not 1 <= len(requisition_id) <= 128
+        or not isinstance(status, str)
+        or not 1 <= len(status) <= 32
+    ):
+        raise GatewayUnavailable()
+    return {"requisition_id": requisition_id, "status": status}
 
 
 def _uuid(value: Any) -> str | None:

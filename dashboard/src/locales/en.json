@@ -7191,16 +7191,23 @@
     "resume": "Resume after approval",
     "submitConfirm": "Send this draft to the reviewer?",
     "resumeConfirm": "Continue this request and write to ERP if approved?",
+    "refresh": "Refresh status",
     "error": "Procurement is unavailable. Keep the original request reference.",
+    "reconciliation": {
+      "APPLIED": "Confirmed applied",
+      "NOT_APPLIED": "Confirmed unapplied"
+    },
     "states": {
       "DRAFT": "Draft",
       "PENDING": "Awaiting approval",
+      "APPROVED": "Approved, ready to submit",
       "EXECUTING": "Submitting",
       "SUCCEEDED": "ERP accepted",
       "REJECTED": "Rejected",
       "EXPIRED": "Expired",
       "UNKNOWN": "Reconciliation required",
       "RECONCILED": "Reconciled",
+      "STALE": "Approval no longer valid",
       "CONFLICT": "Conflict"
     }
   },

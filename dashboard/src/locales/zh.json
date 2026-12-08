@@ -7191,16 +7191,23 @@
     "resume": "审批后继续写入",
     "submitConfirm": "提交此草稿给独立审核人？",
     "resumeConfirm": "继续已获批准的请求并写入 ERP？",
+    "refresh": "刷新状态",
     "error": "采购服务暂不可用。请保留原请求编号。",
+    "reconciliation": {
+      "APPLIED": "对账确认已写入",
+      "NOT_APPLIED": "对账确认未写入"
+    },
     "states": {
       "DRAFT": "草稿",
       "PENDING": "等待审批",
+      "APPROVED": "已批准，待写入",
       "EXECUTING": "写入中",
       "SUCCEEDED": "ERP 已受理",
       "REJECTED": "已拒绝",
       "EXPIRED": "审批已过期",
       "UNKNOWN": "待人工对账",
       "RECONCILED": "已对账",
+      "STALE": "审批已失效",
       "CONFLICT": "请求冲突"
     }
   },

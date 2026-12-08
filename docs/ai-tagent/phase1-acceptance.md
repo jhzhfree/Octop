@@ -36,10 +36,13 @@
 
 ## 采购审批写入
 
+升级时先部署 enterprise-mcp，使状态接口就绪，再部署 Octop 后端和 Dashboard。Octop 启动时执行数据库迁移 54，保留历史申请。
+
 1. 在 enterprise-mcp 发布采购工具，登记独立的 Octop 工作负载，并授予提交采购写入及获准成本中心的权限。采购连接器使用测试 ERP 账套和具备最小权限的 ERP 服务账号。ERP 校验签名与请求原文摘要，按 `Idempotency-Key` 去重。 [采购连接器和审批配置](https://github.com/jhzhfree/enterprise-mcp/blob/feature/ai-tagent-platform-phase1/docs/production.md)
 2. 配置 `OCTOP_PROCUREMENT_MCP_ENDPOINT` 为采购服务的 Modern HTTPS 地址。设置 `OCTOP_PROCUREMENT_CLIENT_ID`、`OCTOP_PROCUREMENT_CLIENT_KEY_FILE`、`OCTOP_PROCUREMENT_ACCESS_FILE`。员工授权文件使用 `{"42":["CC-OPS"]}` 格式。私有 CA 可通过 `OCTOP_PROCUREMENT_CA_FILE` 配置。
 3. 员工在 **企业助手 → 采购申请** 保存草稿并确认提交。审批人员在 enterprise-mcp 检查明细与载荷哈希，独立决定。员工确认继续办理后查看 ERP 单号。检查提交与执行使用相同的申请标识、金额和成本中心。
 4. 验收覆盖越权成本中心、提交人自审、拒绝和超时、重复确认以及 ERP 单号。出现结果未知的申请时，由审批人员在 enterprise-mcp 对账。
+5. 员工点击 **刷新状态** 查询审批进度或对账结果。对账完成后显示已确认写入或未写入。验证刷新可从待审批变为已批准待写入，并且 ERP 写入次数保持一致。正常受理显示返回的 ERP 单号，已丢失的回执通过 ERP 账套查询。
 
 采购已使用真实服务通过本地 HTTPS 联调，ERP 使用隔离测试实现。Octop 与实际运行的 AKB 后端通过 HTTPS 验证了员工目录、检索、无权库拒绝和旧固定库绑定，检索片段由测试服务提供。企业微信使用分页和成员状态测试响应。上线前需要用企业微信测试企业验证通讯录权限和成员状态，并按实际 ERP 的接口、认证、字段和幂等约定在测试账套验收。 [完整平台设计](../design/ai-tagent-platform-design.md) · [发布检查](../release-readiness.md)
 

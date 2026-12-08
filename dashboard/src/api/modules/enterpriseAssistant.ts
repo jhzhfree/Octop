@@ -78,6 +78,7 @@ export interface ProcurementRequest {
   state: string;
   approval_id: string | null;
   receipt: { requisition_id: string } | null;
+  reconciliation: "APPLIED" | "NOT_APPLIED" | null;
 }
 export interface ProcurementStatus {
   enabled: boolean;
@@ -95,6 +96,10 @@ export const procurementApi = {
     }),
   advance: (id: string) =>
     request<ProcurementRequest>(`/procurement/requests/${id}/advance`, {
+      method: "POST",
+    }),
+  refresh: (id: string) =>
+    request<ProcurementRequest>(`/procurement/requests/${id}/refresh`, {
       method: "POST",
     }),
 };
