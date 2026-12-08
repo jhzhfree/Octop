@@ -342,6 +342,10 @@ def build_app(server: OctopServer) -> FastAPI:
                 title="AI-TAgent API",
             )
 
+    from octop.api.routers.workload_identity import mount_workload_identity
+
+    mount_workload_identity(app, server)
+
     if enable_dashboard:
         dashboard_dir = Path(__file__).parent.parent / "dashboard"
         index_file = dashboard_dir / "index.html"
@@ -349,7 +353,7 @@ def build_app(server: OctopServer) -> FastAPI:
 
             @app.get("/{full_path:path}", include_in_schema=False)
             async def spa_fallback(full_path: str) -> FileResponse:
-                if full_path.startswith(("api/", "ws/")):
+                if full_path.startswith(("api/", "ws/", "identity/")):
                     raise HTTPException(status_code=404, detail="Not Found")
 
                 if full_path:

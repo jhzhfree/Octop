@@ -1,0 +1,148 @@
+"""Octop's management adapter and OAuth endpoint for workload identity."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Awaitable, Callable
+from typing import Any
+from urllib.parse import parse_qs
+
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
+from fastapi.routing import APIRoute
+from pydantic import BaseModel, Field
+
+from octop.api.deps import require_admin
+from octop.infra.identity.workloads import ASSERTION_TYPE, CredentialRejected, WorkloadIdentity
+from octop.infra.server import OctopServer
+from octop.infra.users.identity import User
+
+_NO_STORE = {"Cache-Control": "no-store"}
+
+
+class _IdentityRoute(APIRoute):
+    def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
+        handler = super().get_route_handler()
+
+        async def handle(request: Request) -> Response:
+            try:
+                return await handler(request)
+            except RequestValidationError:
+                # Keep ticket and client assertions out of validation responses.
+                return JSONResponse({"detail": "Invalid identity request"}, status_code=422)
+
+        return handle
+
+
+class Approval(BaseModel):
+    agent_id: str = Field(min_length=1, max_length=128)
+    audience: str = Field(min_length=1, max_length=512)
+
+
+class Enrollment(BaseModel):
+    client_id: str = Field(min_length=1, max_length=128)
+    ticket: str = Field(min_length=1, max_length=128)
+    public_key: str = Field(min_length=1, max_length=2048)
+    assertion: str = Field(min_length=1, max_length=8192)
+
+
+def mount_workload_identity(app: FastAPI, server: OctopServer) -> None:
+    identity = WorkloadIdentity.from_environment()
+    if identity is None:
+        return
+    router = APIRouter(tags=["workload identity"], route_class=_IdentityRoute)
+    admin = require_admin()
+
+    def agent_enabled(agent_id: str) -> bool:
+        agent = server.services.repos.agent_repo.get(agent_id)
+        if agent is None or not agent.enabled:
+            return False
+        owner = server.services.user_repo.get(agent.user_id)
+        return owner is not None and not owner.disabled
+
+    @router.post("/api/identity/v1/agent-enrollment-tickets", status_code=201)
+    def approve(body: Approval, user: User = Depends(admin)) -> JSONResponse:
+        if not agent_enabled(body.agent_id):
+            raise HTTPException(404, "Enabled agent not found")
+        try:
+            ticket = identity.approve(body.agent_id, body.audience, user.id, int(time.time()))
+        except ValueError as exc:
+            raise HTTPException(422, "A single HTTPS resource audience is required") from exc
+        return JSONResponse(ticket, status_code=201, headers=_NO_STORE)
+
+    @router.get("/api/identity/v1/workloads/{client_id}")
+    def status(client_id: str, _: User = Depends(admin)) -> dict[str, Any]:
+        info = identity.status(client_id, int(time.time()))
+        if info is None:
+            raise HTTPException(404, "Workload not found")
+        if info["status"] == "active" and not agent_enabled(info["agent_id"]):
+            info["status"] = "agent_disabled"
+        return info
+
+    @router.delete("/api/identity/v1/workloads/{client_id}", status_code=204)
+    def revoke(client_id: str, _: User = Depends(admin)) -> None:
+        if not identity.revoke(client_id, int(time.time())):
+            raise HTTPException(404, "Workload not found")
+
+    @router.get("/identity/.well-known/jwks.json")
+    def jwks() -> JSONResponse:
+        return JSONResponse(identity.jwks(), headers=_NO_STORE)
+
+    @router.post("/identity/v1/agent-enrollments", status_code=201)
+    def enroll(body: Enrollment) -> JSONResponse:
+        try:
+            identity.enroll(
+                body.client_id,
+                body.ticket,
+                body.public_key,
+                body.assertion,
+                int(time.time()),
+                agent_enabled,
+            )
+        except CredentialRejected as exc:
+            raise HTTPException(401, "Enrollment credentials rejected") from exc
+        return JSONResponse(
+            {"client_id": body.client_id, "token_endpoint": identity.token_endpoint},
+            status_code=201,
+            headers=_NO_STORE,
+        )
+
+    @router.post("/identity/v1/token")
+    async def token(request: Request) -> JSONResponse:
+        form_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if form_type != "application/x-www-form-urlencoded":
+            return _oauth_error("invalid_request", 400)
+        raw = bytearray()
+        async for chunk in request.stream():
+            if len(raw) + len(chunk) > 12_288:
+                return _oauth_error("invalid_request", 400)
+            raw.extend(chunk)
+        try:
+            form = parse_qs(raw.decode("ascii"), max_num_fields=8, strict_parsing=True)
+        except ValueError:
+            return _oauth_error("invalid_request", 400)
+        expected = {"grant_type", "client_id", "client_assertion_type", "client_assertion"}
+        if set(form) != expected or any(len(values) != 1 for values in form.values()):
+            return _oauth_error("invalid_request", 400)
+        if form["grant_type"][0] != "client_credentials":
+            return _oauth_error("unsupported_grant_type", 400)
+        if form["client_assertion_type"][0] != ASSERTION_TYPE:
+            return _oauth_error("invalid_client", 401)
+        client_id, assertion = form["client_id"][0], form["client_assertion"][0]
+        if len(client_id) > 128 or len(assertion) > 8192:
+            return _oauth_error("invalid_request", 400)
+        try:
+            result = await run_in_threadpool(
+                identity.exchange, client_id, assertion, int(time.time()), agent_enabled
+            )
+        except CredentialRejected:
+            return _oauth_error("invalid_client", 401)
+        return JSONResponse(result, headers=_NO_STORE)
+
+    app.include_router(router)
+
+
+def _oauth_error(code: str, status: int) -> JSONResponse:
+    return JSONResponse({"error": code}, status_code=status, headers=_NO_STORE)
