@@ -1004,15 +1004,19 @@ class ExternalKnowledgeService:
                 "INVALID_CREDENTIALS", "stored configuration requires repair"
             ) from exc
 
+    @staticmethod
+    def can_use(row: ExternalSourceRow, *, user_id: int, is_admin: bool) -> bool:
+        return row.connection_enabled and (
+            is_admin
+            or (
+                (row.owner_user_id == user_id or row.shared)
+                and (row.connection_owner_user_id == user_id or row.connection_shared)
+            )
+        )
+
     def _require_use(self, source_id: str, *, user_id: int, is_admin: bool) -> ExternalSourceRow:
         row = self._require_get(source_id)
-        if not row.connection_enabled or (
-            not is_admin
-            and (
-                (row.owner_user_id != user_id and not row.shared)
-                or (row.connection_owner_user_id != user_id and not row.connection_shared)
-            )
-        ):
+        if not self.can_use(row, user_id=user_id, is_admin=is_admin):
             raise ExternalSourceError("FORBIDDEN", "source is not available")
         return row
 

@@ -2640,29 +2640,34 @@ class AgentManager:
         return self._repos.external_knowledge_repo.list_source_ids_for_target("agent", agent_id)
 
     def mounted_external_catalog(
-        self, agent_id: str, *, user_id: int, is_admin: bool
+        self,
+        agent_id: str,
+        *,
+        user_id: int,
+        is_admin: bool,
+        use_employee_directory: bool = False,
     ) -> list[dict[str, str]]:
         """``{id, name, description}`` rows for the sources this agent mounts.
 
         Feeds the tool description, so a model can see an external base is
         attached even when no internal knowledge base is selected.
         """
-        repo = self._repos.external_knowledge_repo
-        mounted = set(repo.list_source_ids_for_target("agent", agent_id))
-        if not mounted:
-            return []
-        catalog: list[dict[str, str]] = []
-        for row in repo.list_visible(user_id, is_admin=is_admin):
-            if row.source_id not in mounted:
-                continue
-            catalog.append(
-                {
-                    "id": row.source_id,
-                    "name": row.display_name or row.source_id,
-                    "description": f"external source ({row.kind})",
-                }
+        from octop.infra.knowledge.retrieve import external_specs_for_expert
+
+        return [
+            {
+                "id": spec.binding_id,
+                "name": spec.display_name or spec.binding_id,
+                "description": f"external source ({spec.kind})",
+            }
+            for spec in external_specs_for_expert(
+                self._repos,
+                agent_id,
+                user_id=user_id,
+                is_admin=is_admin,
+                use_employee_directory=use_employee_directory,
             )
-        return catalog
+        ]
 
     def set_agent_external_sources(
         self, agent_id: str, *, user_id: int, is_admin: bool, source_ids: list[str]

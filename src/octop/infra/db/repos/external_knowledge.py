@@ -729,11 +729,14 @@ class ExternalKnowledgeRepo:
                     (str(source_id), target_type, target_id, now_ts()),
                 )
 
-    def list_source_ids_for_target(self, target_type: str, target_id: str) -> list[str]:
+    def list_source_ids_for_target(
+        self, target_type: str, target_id: str, *, include_disabled: bool = False
+    ) -> list[str]:
         with self._db.connect() as conn:
             rows = conn.execute(
                 "SELECT source_id FROM external_knowledge_bindings "
-                "WHERE target_type = ? AND target_id = ? AND enabled = 1",
+                "WHERE target_type = ? AND target_id = ?"
+                + ("" if include_disabled else " AND enabled = 1"),
                 (target_type, target_id),
             ).fetchall()
         return [str(row["source_id"]) for row in rows]

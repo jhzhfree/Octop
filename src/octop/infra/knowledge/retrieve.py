@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from collections.abc import Sequence
 from typing import Any
 
 from octop.i18n import tr
-from octop.infra.knowledge.akb_identity import OctopIdentity
+from octop.infra.knowledge.akb_identity import OctopIdentity, delegated_identity_enabled
 from octop.infra.knowledge.citations import (
     append_citations_marker,
     citations_from_external,
@@ -151,6 +152,47 @@ def external_specs_for_targets(
     except Exception:
         logger.warning("external knowledge binding lookup failed", exc_info=True)
         return []
+
+
+def external_specs_for_expert(
+    services: Any, agent_id: str, *, user_id: int, is_admin: bool, use_employee_directory: bool
+) -> list[ExternalSourceSpec]:
+    """Select the same user-visible sources for model discovery and for retrieval."""
+    repo = services.external_knowledge_repo
+    source_ids = repo.list_source_ids_for_target("agent", agent_id)
+    rows = [repo.get(source_id) for source_id in source_ids]
+    default_id = os.getenv("OCTOP_AKB_DEFAULT_EMPLOYEE_SOURCE_ID", "").strip()
+    if (
+        default_id
+        and use_employee_directory
+        and delegated_identity_enabled()
+        and not source_ids
+        and not repo.list_source_ids_for_target("agent", agent_id, include_disabled=True)
+    ):
+        agent = services.agent_repo.get(agent_id)
+        if (
+            agent is not None
+            and agent.kind == "expert"
+            and agent.user_id == user_id
+            and not agent.is_shared
+        ):
+            candidate = repo.get(default_id)
+            if (
+                candidate
+                and candidate.kind == "akb-employee"
+                and not candidate.ref
+                and candidate.shared
+                and candidate.connection_shared
+            ):
+                rows.append(candidate)
+    if not rows:
+        return []
+    service = _external_service(services)
+    return [
+        service.to_spec(row)
+        for row in rows
+        if row and row.enabled and service.can_use(row, user_id=user_id, is_admin=is_admin)
+    ]
 
 
 def _chunk_for_hit(item: tuple[Any, Hit, Any]) -> ExternalChunk:

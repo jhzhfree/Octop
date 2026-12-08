@@ -78,7 +78,7 @@ from octop.infra.history.projection import (
     message_inputs,
 )
 from octop.infra.history.trajectory.settings import agent_trajectory_enabled
-from octop.infra.knowledge.default_open import stamp_turn_knowledge_config
+from octop.infra.knowledge.default_open import merge_knowledge_base_ids, stamp_turn_knowledge_config
 from octop.infra.users.preferences import (
     get_model_reasoning_from_json,
     get_preferred_model_from_json,
@@ -1566,11 +1566,18 @@ class GlobalProcessor:
             else self._knowledge_services.knowledge_repo.list_visible(user_id)
         )
         extra_ids = self._agent_manager.default_knowledge_base_ids(agent_id) if agent_id else None
+        selected_ids = merge_knowledge_base_ids(
+            bases, explicit_ids, owner_user_id=user_id, extra_ids=extra_ids
+        )
         # External sources mounted on the expert itself, so the tool stays
         # available (and describes them) even with no internal base selected.
         external_catalog = (
             self._agent_manager.mounted_external_catalog(
-                agent_id, user_id=user_id, is_admin=is_admin
+                agent_id,
+                user_id=user_id,
+                is_admin=is_admin,
+                use_employee_directory=not selected_ids
+                and str(request.get("source") or "").lower() != "cron",
             )
             if agent_id
             else []
@@ -1578,9 +1585,8 @@ class GlobalProcessor:
         stamp_turn_knowledge_config(
             request,
             visible_bases=bases,
-            explicit_ids=explicit_ids,
+            explicit_ids=selected_ids,
             owner_user_id=user_id,
-            extra_ids=extra_ids,
             is_admin=is_admin,
             locale=locale,
             external_catalog=external_catalog,

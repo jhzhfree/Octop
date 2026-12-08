@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from types import SimpleNamespace
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -128,13 +127,12 @@ async def test_search_knowledge_includes_expert_mounted_sources() -> None:
     tool = _tool_by_name(build_knowledge_tools(_external_services()), "search_knowledge")
     retrieved = AsyncMock(return_value="passage")
 
-    def only_agent_scope(_services: Any, target_type: str, _ids: Any) -> list[Any]:
-        return [_spec("src-1")] if target_type == "agent" else []
-
     with (
         _configurable(user="7", knowledge_base_ids=["kb-1"], agent_id="agent-1"),
         patch("octop.infra.knowledge.tools.retrieve_context", retrieved),
-        patch("octop.infra.knowledge.tools.external_specs_for_targets", only_agent_scope),
+        patch(
+            "octop.infra.knowledge.tools.external_specs_for_expert", return_value=[_spec("src-1")]
+        ),
     ):
         await tool.ainvoke({"query": "q"})
 
@@ -151,8 +149,8 @@ async def test_search_knowledge_runs_on_external_sources_only() -> None:
         _configurable(user="7", knowledge_base_ids=[], agent_id="agent-1"),
         patch("octop.infra.knowledge.tools.retrieve_context", retrieved),
         patch(
-            "octop.infra.knowledge.tools.external_specs_for_targets",
-            lambda _s, _t, _i: [_spec("src-1")],
+            "octop.infra.knowledge.tools.external_specs_for_expert",
+            return_value=[_spec("src-1")],
         ),
     ):
         out = await tool.ainvoke({"query": "q"})

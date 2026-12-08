@@ -13,6 +13,7 @@ from octop.infra.knowledge.akb_identity import OctopIdentity, delegated_identity
 from octop.infra.knowledge.external.types import ExternalSourceSpec
 from octop.infra.knowledge.retrieve import (
     DEFAULT_RETRIEVAL_K,
+    external_specs_for_expert,
     external_specs_for_targets,
     retrieve_context,
 )
@@ -139,7 +140,16 @@ def build_knowledge_tools(services: Any) -> list[StructuredTool]:
             specs = external_specs_for_targets(services, "knowledge_base", kb_ids)
             if agent_id:
                 specs = _merge_specs(
-                    specs, external_specs_for_targets(services, "agent", [agent_id])
+                    specs,
+                    external_specs_for_expert(
+                        services,
+                        agent_id,
+                        user_id=user_id,
+                        is_admin=is_admin,
+                        use_employee_directory=not kb_ids
+                        and octop_identity is not None
+                        and not octop_identity.workload_only,
+                    ),
                 )
             # An expert may mount only external sources, with no internal base
             # selected at all.
