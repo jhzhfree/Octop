@@ -13,6 +13,7 @@ import {
   ssoApi,
   type OauthAppConfig,
   type OauthAppConfigPut,
+  type WecomDirectoryStatus,
 } from "../../../api/modules/sso";
 import { apiErrorMessage } from "../../../utils/apiError";
 import { copyText } from "../../../utils/copyText";
@@ -28,6 +29,7 @@ interface OauthFormValues {
   client_secret?: string;
   region?: "feishu" | "lark";
   agent_id?: string;
+  directory_required?: boolean;
 }
 
 interface OauthProviderCardProps {
@@ -93,6 +95,8 @@ function OauthProviderCardLive({
   const [redirectUri, setRedirectUri] = useState("");
   const [hasClientSecret, setHasClientSecret] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [directory, setDirectory] = useState<WecomDirectoryStatus>();
   const [copied, setCopied] = useState(false);
   const [copiedDomain, setCopiedDomain] = useState(false);
   const hydratingRef = useRef(false);
@@ -109,6 +113,7 @@ function OauthProviderCardLive({
         display_name: config.display_name.trim() || t(provider.defaultNameKey),
         client_id: config.client_id,
         client_secret: undefined,
+        directory_required: config.extra?.directory_required === true,
         region: config.extra?.region === "lark" ? "lark" : "feishu",
         agent_id:
           typeof config.extra?.agent_id === "string"
@@ -130,6 +135,9 @@ function OauthProviderCardLive({
     setLoading(true);
     try {
       applyConfig(await ssoApi.getOauthProvider(provider.kind));
+      if (provider.kind === "wecom") {
+        setDirectory(await ssoApi.getWecomDirectory());
+      }
     } catch (error) {
       message.error(apiErrorMessage(error, t("adminSso.loadFailed"), t));
     } finally {
@@ -157,6 +165,7 @@ function OauthProviderCardLive({
         body.extra = {
           ...body.extra,
           agent_id: values.agent_id?.trim() || "",
+          directory_required: values.directory_required === true,
         };
       }
       applyConfig(await ssoApi.putOauthProvider(provider.kind, body));
@@ -274,6 +283,17 @@ function OauthProviderCardLive({
     return 5;
   })();
 
+  const syncDirectory = async () => {
+    setSyncing(true);
+    try {
+      setDirectory(await ssoApi.syncWecomDirectory());
+    } catch (error) {
+      message.error(apiErrorMessage(error, t("adminSso.directoryFailed"), t));
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   const extraFields: ReactNode = (
     <>
       {provider.hasRegion ? (
@@ -289,6 +309,32 @@ function OauthProviderCardLive({
           />
         </Form.Item>
       ) : null}
+      {provider.hasAgentId && (
+        <>
+          <Form.Item
+            name="directory_required"
+            label={t("adminSso.directoryRequired")}
+            valuePropName="checked"
+          >
+            <Switch />
+          </Form.Item>
+          <Button
+            onClick={() => void syncDirectory()}
+            disabled={dirty}
+            loading={syncing}
+          >
+            {t("adminSso.directorySync")}
+          </Button>
+          {directory?.synced_at != null && (
+            <p>
+              {t("adminSso.directorySynced", {
+                count: directory.member_count,
+                date: new Date(directory.synced_at * 1000).toLocaleString(),
+              })}
+            </p>
+          )}
+        </>
+      )}
       {provider.hasAgentId ? (
         <Form.Item
           name="agent_id"

@@ -5629,6 +5629,10 @@
     }
   },
   "adminSso": {
+    "directoryRequired": "要求员工在通讯录中处于启用状态",
+    "directorySync": "同步企业通讯录",
+    "directorySynced": "已于 {{date}} 同步 {{count}} 位成员",
+    "directoryFailed": "通讯录同步失败",
     "panelTitle": "单点登录",
     "panelDesc": "分别为每种登录方式配置。OpenID Connect 与飞书可同时启用，登录页会显示对应按钮。",
     "statusEnabled": "已启用 · {{name}}",
@@ -6976,6 +6980,7 @@
     "basicSection": "基础信息",
     "retrievalSection": "检索参数",
     "securitySection": "安全与共享",
+    "employeeRefHint": "留空时按当前员工身份发现并检索知识库。填写 KB_ 编号时仅查询指定库。",
     "refHint": "AKB 使用 KB_ 开头的系统知识库 ID，可拉取可见知识库后选择。",
     "refPickerPlaceholder": "选择知识库标识",
     "fetchRefs": "拉取列表",
@@ -7157,6 +7162,34 @@
     "toolList": "工具列表",
     "toolListHint": "点击工具即选用该工具，下方按它声明的入参填写。",
     "toolListEmpty": "尚未获取工具列表，点击上方「获取工具列表」。"
+  },
+  "procurement": {
+    "title": "采购请购",
+    "reviewHint": "草稿提交后由独立审核人在 enterprise-mcp 审批。审批完成后，从同一条记录继续写入 ERP。",
+    "center": "成本中心",
+    "item": "物料编号",
+    "quantity": "数量",
+    "amount": "总金额（分）",
+    "reason": "采购说明",
+    "state": "状态",
+    "reference": "审批或请购单编号",
+    "create": "保存草稿",
+    "submit": "提交审批",
+    "resume": "审批后继续写入",
+    "submitConfirm": "提交此草稿给独立审核人？",
+    "resumeConfirm": "继续已获批准的请求并写入 ERP？",
+    "error": "采购服务暂不可用。请保留原请求编号。",
+    "states": {
+      "DRAFT": "草稿",
+      "PENDING": "等待审批",
+      "EXECUTING": "写入中",
+      "SUCCEEDED": "ERP 已受理",
+      "REJECTED": "已拒绝",
+      "EXPIRED": "审批已过期",
+      "UNKNOWN": "待人工对账",
+      "RECONCILED": "已对账",
+      "CONFLICT": "请求冲突"
+    }
   },
   "enterpriseAssistant": {
     "title": "企业工作助手",

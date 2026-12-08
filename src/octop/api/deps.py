@@ -105,6 +105,12 @@ def _decode(server: OctopServer, token: str) -> dict[str, Any]:
         require_session_age(payload, server.services.config.session_absolute_timeout_seconds)
         require_token_activity(payload, server.services.config.session_idle_timeout_seconds)
         sessions.require_active(server.services.db, payload, token)
+        started = payload.get("session_started_at", payload.get("iat"))
+        if type(started) is not int or not server.services.sso_repo.wecom_user_allowed(
+            int(payload["sub"]),
+            started,
+        ):
+            raise OctopError(ErrorCode.USER_DISABLED, "directory access is unavailable")
         return payload
     except TokenExpired as exc:
         raise OctopError(ErrorCode.TOKEN_EXPIRED, "token expired") from exc

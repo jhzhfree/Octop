@@ -5629,6 +5629,10 @@
     }
   },
   "adminSso": {
+    "directoryRequired": "Require an active directory membership",
+    "directorySync": "Sync company directory",
+    "directorySynced": "Synced {{count}} members on {{date}}",
+    "directoryFailed": "Directory sync failed",
     "panelTitle": "Single sign-on",
     "panelDesc": "Configure each login method separately. OpenID Connect and Feishu can both be enabled; the login page shows a button for each.",
     "statusEnabled": "Enabled · {{name}}",
@@ -6976,6 +6980,7 @@
     "basicSection": "Basics",
     "retrievalSection": "Retrieval",
     "securitySection": "Security & sharing",
+    "employeeRefHint": "Leave blank to discover and search as the current employee. Enter a KB_ ID to use one library.",
     "refHint": "AKB requires a generated KB_ identifier. Fetch visible knowledge bases to select one.",
     "refPickerPlaceholder": "Select a knowledge base",
     "fetchRefs": "Fetch list",
@@ -7157,6 +7162,34 @@
     "toolList": "Tools offered",
     "toolListHint": "Click a tool to use it, then fill in the arguments it declares below.",
     "toolListEmpty": "No tools fetched yet — use “Fetch tools” above."
+  },
+  "procurement": {
+    "title": "Purchase requisitions",
+    "reviewHint": "An independent reviewer approves the request in enterprise-mcp. Resume the same request to submit it to ERP.",
+    "center": "Cost center",
+    "item": "Item code",
+    "quantity": "Quantity",
+    "amount": "Total amount (minor units)",
+    "reason": "Purchase reason",
+    "state": "Status",
+    "reference": "Approval or requisition reference",
+    "create": "Save draft",
+    "submit": "Submit for review",
+    "resume": "Resume after approval",
+    "submitConfirm": "Send this draft to the reviewer?",
+    "resumeConfirm": "Continue this request and write to ERP if approved?",
+    "error": "Procurement is unavailable. Keep the original request reference.",
+    "states": {
+      "DRAFT": "Draft",
+      "PENDING": "Awaiting approval",
+      "EXECUTING": "Submitting",
+      "SUCCEEDED": "ERP accepted",
+      "REJECTED": "Rejected",
+      "EXPIRED": "Expired",
+      "UNKNOWN": "Reconciliation required",
+      "RECONCILED": "Reconciled",
+      "CONFLICT": "Conflict"
+    }
   },
   "enterpriseAssistant": {
     "title": "Enterprise assistant",

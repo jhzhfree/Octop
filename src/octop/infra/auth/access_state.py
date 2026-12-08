@@ -17,7 +17,7 @@ class AccessStateUnavailable(Exception):
 
 def read_access_state(repos: RepoBundle, user_id: int) -> dict[str, Any]:
     row = repos.user_repo.get(user_id)
-    if row is None or row.disabled:
+    if row is None or row.disabled or not repos.sso_repo.wecom_user_allowed(user_id):
         raise AccessStateUnavailable(unauthenticated=True)
     identity = User(row.id, row.username, row.role, row.display_name, row.locale, row.permissions)
     permissions = sorted(effective_permissions(identity))

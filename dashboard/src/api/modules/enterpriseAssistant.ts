@@ -64,6 +64,41 @@ export interface WorkRun {
   created_at: number;
   updated_at: number;
 }
+export interface ProcurementDraft {
+  cost_center: string;
+  item_code: string;
+  quantity: number;
+  amount_minor: number;
+  reason: string;
+}
+export interface ProcurementRequest {
+  request_id: string;
+  cost_center: string;
+  arguments: Omit<ProcurementDraft, "cost_center">;
+  state: string;
+  approval_id: string | null;
+  receipt: { requisition_id: string } | null;
+}
+export interface ProcurementStatus {
+  enabled: boolean;
+  cost_centers: string[];
+  requests: ProcurementRequest[];
+}
+
+export const procurementApi = {
+  status: (signal: AbortSignal) =>
+    request<ProcurementStatus>("/procurement", { signal }),
+  save: (draft: ProcurementDraft) =>
+    request<{ request_id: string }>("/procurement/requests", {
+      method: "POST",
+      body: JSON.stringify(draft),
+    }),
+  advance: (id: string) =>
+    request<ProcurementRequest>(`/procurement/requests/${id}/advance`, {
+      method: "POST",
+    }),
+};
+
 const base = "/enterprise-assistant";
 const json = (method: string, body: unknown) => ({
   method,

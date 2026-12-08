@@ -16,4 +16,7 @@ def remove_v49_guards_for_fixture(connection):
 def prepare_pre49_fixture(connection):
     """Remove later schema objects before a disposable test rewinds its version."""
     remove_v49_guards_for_fixture(connection)
+    connection.execute("DROP TABLE IF EXISTS procurement_requests")
+    connection.execute("DROP TABLE IF EXISTS wecom_directory_members")
+    connection.execute("DROP TABLE IF EXISTS wecom_directory_snapshots")
     connection.execute("DROP TABLE IF EXISTS goal_handoffs")

@@ -342,6 +342,10 @@ def build_app(server: OctopServer) -> FastAPI:
                 title="AI-TAgent API",
             )
 
+    from octop.api.routers.procurement import router as procurement_router
+
+    app.include_router(procurement_router, prefix="/api/procurement", tags=["procurement"])
+
     from octop.api.routers.workload_identity import mount_workload_identity
 
     mount_workload_identity(app, server)

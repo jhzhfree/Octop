@@ -34,6 +34,7 @@ import {
   type WorkKind,
   type WorkRun,
 } from "../../api/modules/enterpriseAssistant";
+import ProcurementPanel from "./ProcurementPanel";
 import styles from "./index.module.less";
 
 const moduleFor: Record<string, keyof Features> = {
@@ -202,6 +203,7 @@ export default function EnterpriseAssistant() {
       actions={<Link to="/tasks">{label("back")}</Link>}
     >
       <div className={styles.page}>
+        <ProcurementPanel />
         {error && (
           <Alert
             type="error"

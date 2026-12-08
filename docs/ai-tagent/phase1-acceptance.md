@@ -1,6 +1,6 @@
 # AI-TAgent 一期阶段验收
 
-三个工程在 `feature/ai-tagent-platform-phase1` 分支交付。该阶段覆盖智能体身份、受管 MCP 工具和固定知识库的接入路径。
+三个工程在 `feature/ai-tagent-platform-phase1` 分支交付。企业微信维护成员资格，Octop 管理会话和采购申请，AKB 执行知识库授权，enterprise-mcp 负责独立审批和 ERP 写入。
 
 ## 安装与配置
 
@@ -9,7 +9,7 @@
 3. 按 enterprise-mcp 生产配置启动测试实例。登记 Octop 的工作负载签发方及公钥地址，把获批的客户端绑定到 MCP 主体并授予测试服务权限。从客户端登记公钥，签名换证并调用已启用的只读工具。 [enterprise-mcp 接入指南](https://github.com/jhzhfree/enterprise-mcp/blob/feature/ai-tagent-platform-phase1/docs/integration.md)
 4. 分别验证撤销身份登记后无法换证、停用 MCP 主体后已有令牌失效、移除知识库权限后失去检索访问。
 
-## 本地验收记录
+## 上阶段本地验收记录
 
 | 项目 | 结果 |
 | --- | --- |
@@ -18,6 +18,27 @@
 | enterprise-mcp | 仓库 `scripts/verify` 通过，共 41 项 Java 测试、9 项 Node 客户端测试和 Python SDK 测试。使用本地 MySQL 独立测试库和已发布只读工具。 |
 | Octop → enterprise-mcp | 本地 HTTPS 中用真实 Octop 完成公钥登记，由 Python SDK 换证并调用运行中的 enterprise-mcp JAR。验证工具发现、只读工具调用以及停用已绑定主体后拒绝旧令牌。 |
 
-## 一期生产验收项
+本轮通过 PostgreSQL 16 从空库迁移到 Octop schema 52，验证通讯录快照发布、撤权以及采购状态写入。AKB 通过 52 项单元与契约测试、4 项 MySQL 集成测试。enterprise-mcp 通过 `scripts/verify` 的 42 项 Java 测试及客户端测试。
 
-企业微信通讯录同步、目录停用跨系统传播、按员工身份动态发现知识库和采购 ERP 审批写入仍需实施及验收。真实企业验收需要可授权的通讯录测试应用、第三方身份源及 ERP 测试账套。生产升级和回退按目标部署执行。 [完整平台设计](../design/ai-tagent-platform-design.md) · [发布检查](../release-readiness.md)
+## 企业微信通讯录
+
+部署方将具备读取目标企业成员 ID 和状态权限的凭证挂载到 `OCTOP_WECOM_DIRECTORY_SECRET_FILE`，管理端配置同一企业的 Corp ID。先从 **用户 → 企业微信** 手动执行通讯录同步，核对快照时间和成员数，再开启成员资格校验。Octop 每 15 分钟刷新快照，只保留成员 ID 和登录资格。分页或成员状态读取失败时保留上一份完整快照。快照超过 1 小时后，受该目录约束的身份会被拒绝。
+
+在测试企业中验证在职员工登录、停用或移除后已有会话失权、恢复后重新登录。同步范围以企业微信应用可见范围为准。员工生命周期由企业微信管理。
+
+## 员工知识库
+
+在 AKB 完成迁移并发放独立 `EMPLOYEE_READ` 凭证，部署方配置 Octop 用户 ID 到 AKB 账号 ID 的映射。Octop 开启 `OCTOP_AKB_IDENTITY_ENABLED`，配置 `OCTOP_AKB_IDENTITY_ISSUER`、`OCTOP_AKB_IDENTITY_AUDIENCE`、`OCTOP_AKB_INSTANCE_ID` 和 `OCTOP_AKB_IDENTITY_PRIVATE_KEY`，并在 `OCTOP_AKB_EMPLOYEE_ENDPOINT` 配置获准的 HTTPS 地址。AKB 使用同一签发方、受众、实例 ID 以及所配私钥对应的 RSA 公钥。 [AKB 员工委托接口](https://github.com/jhzhfree/akb/blob/feature/ai-tagent-platform-phase1/docs/EXTERNAL-API.md#octop-员工委托检索)
+
+在 Octop 外部知识库中创建 `akb-employee` 来源，绑定到智能体。留空知识库标识时，Octop 按当前员工发现可访问的库，根据名称与说明匹配当前问题，最多检索四个库。填写库标识时按员工权限检索该库。原有 `akb-rest` 固定库绑定继续按原配置运行。
+
+验收需要两个权限范围不同的员工账号。同一智能体的目录和检索结果应随员工身份变化。撤销 AKB 库权限后，下一次目录查询和检索按新权限执行。验证原有固定绑定也能检索。
+
+## 采购审批写入
+
+1. 在 enterprise-mcp 发布采购工具，登记独立的 Octop 工作负载，并授予提交采购写入及获准成本中心的权限。采购连接器使用测试 ERP 账套和具备最小权限的 ERP 服务账号。ERP 校验签名与请求原文摘要，按 `Idempotency-Key` 去重。 [采购连接器和审批配置](https://github.com/jhzhfree/enterprise-mcp/blob/feature/ai-tagent-platform-phase1/docs/production.md)
+2. 配置 `OCTOP_PROCUREMENT_MCP_ENDPOINT` 为采购服务的 Modern HTTPS 地址。设置 `OCTOP_PROCUREMENT_CLIENT_ID`、`OCTOP_PROCUREMENT_CLIENT_KEY_FILE`、`OCTOP_PROCUREMENT_ACCESS_FILE`。员工授权文件使用 `{"42":["CC-OPS"]}` 格式。私有 CA 可通过 `OCTOP_PROCUREMENT_CA_FILE` 配置。
+3. 员工在 **企业助手 → 采购申请** 保存草稿并确认提交。审批人员在 enterprise-mcp 检查明细与载荷哈希，独立决定。员工确认继续办理后查看 ERP 单号。检查提交与执行使用相同的申请标识、金额和成本中心。
+4. 验收覆盖越权成本中心、提交人自审、拒绝和超时、重复确认以及 ERP 单号。出现结果未知的申请时，由审批人员在 enterprise-mcp 对账。
+
+采购已使用真实服务通过本地 HTTPS 联调，ERP 使用隔离测试实现。Octop 与实际运行的 AKB 后端通过 HTTPS 验证了员工目录、检索、无权库拒绝和旧固定库绑定，检索片段由测试服务提供。企业微信使用分页和成员状态测试响应。上线前需要用企业微信测试企业验证通讯录权限和成员状态，并按实际 ERP 的接口、认证、字段和幂等约定在测试账套验收。 [完整平台设计](../design/ai-tagent-platform-design.md) · [发布检查](../release-readiness.md)

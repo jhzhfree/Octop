@@ -281,6 +281,95 @@ class SsoRepo:
             raise ValueError("Remove existing OIDC account bindings before changing the issuer")
         return provider_id
 
+    def has_bound_identities(self, provider_id: int) -> bool:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM user_sso_identities WHERE provider_id=? LIMIT 1", (provider_id,)
+            ).fetchone()
+        return row is not None
+
+    def wecom_directory_status(self) -> dict[str, Any]:
+        provider = self.get_by_kind("wecom")
+        if provider is None:
+            return {"required": False, "synced_at": None, "member_count": 0}
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT completed_at, (SELECT COUNT(*) FROM wecom_directory_members m "
+                "WHERE m.provider_id=s.provider_id) AS member_count "
+                "FROM wecom_directory_snapshots s WHERE provider_id=? AND corp_id=?",
+                (provider.id, provider.client_id),
+            ).fetchone()
+        return {
+            "required": provider.extra.get("directory_required") is True,
+            "synced_at": int(row["completed_at"]) if row else None,
+            "member_count": int(row["member_count"]) if row else 0,
+        }
+
+    def publish_wecom_directory(
+        self, provider: SsoProviderRow, started_at: int, members: dict[str, bool]
+    ) -> dict[str, Any]:
+        now = now_ts()
+        with self._db.transaction() as conn:
+            saved = conn.execute(
+                "INSERT INTO wecom_directory_snapshots(provider_id, corp_id, started_at, completed_at) "
+                "SELECT id, client_id, ?, ? FROM sso_providers WHERE id=? AND client_id=? "
+                "ON CONFLICT(provider_id) DO UPDATE SET corp_id=excluded.corp_id, "
+                "started_at=excluded.started_at, completed_at=excluded.completed_at "
+                "WHERE wecom_directory_snapshots.started_at < excluded.started_at",
+                (started_at, now, provider.id, provider.client_id),
+            )
+            if saved.rowcount != 1:
+                raise ValueError("WeCom directory configuration changed or a newer sync completed")
+            previous = {
+                row["subject"]: int(row["active_since"])
+                for row in conn.execute(
+                    "SELECT subject, active_since FROM wecom_directory_members "
+                    "WHERE provider_id=? AND enabled=1",
+                    (provider.id,),
+                ).fetchall()
+            }
+            conn.execute("DELETE FROM wecom_directory_members WHERE provider_id=?", (provider.id,))
+            for subject, enabled in members.items():
+                conn.execute(
+                    "INSERT INTO wecom_directory_members(provider_id, subject, enabled, active_since) "
+                    "VALUES (?, ?, ?, ?)",
+                    (provider.id, subject, int(enabled), previous.get(subject, now)),
+                )
+        return self.wecom_directory_status()
+
+    def wecom_member_allowed(
+        self,
+        provider: SsoProviderRow,
+        subject: str,
+        session_started: int | None = None,
+    ) -> bool:
+        if provider.extra.get("directory_required") is not True:
+            return True
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT m.active_since FROM wecom_directory_snapshots s "
+                "JOIN wecom_directory_members m ON m.provider_id=s.provider_id "
+                "WHERE s.provider_id=? AND s.corp_id=? AND s.completed_at>=? "
+                "AND m.subject=? AND m.enabled=1",
+                (provider.id, provider.client_id, now_ts() - 3600, subject),
+            ).fetchone()
+        return row is not None and (
+            session_started is None or session_started >= int(row["active_since"])
+        )
+
+    def wecom_user_allowed(self, user_id: int, session_started: int | None = None) -> bool:
+        provider = self.get_by_kind("wecom")
+        if provider is None or provider.extra.get("directory_required") is not True:
+            return True
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT subject FROM user_sso_identities WHERE provider_id=? AND user_id=?",
+                (provider.id, user_id),
+            ).fetchone()
+        return row is None or self.wecom_member_allowed(
+            provider, str(row["subject"]), session_started
+        )
+
     def create_login_state(
         self,
         *,

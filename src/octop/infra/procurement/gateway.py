@@ -1,0 +1,206 @@
+"""Fixed enterprise-mcp procurement operation using a dedicated workload key."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import ssl
+import time
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import httpx
+import jwt
+
+from octop.infra.identity.workloads import ASSERTION_TYPE
+from octop.infra.knowledge.external.http import validate_endpoint
+
+_TOOL = "create_purchase_requisition"
+_PROTOCOL = "2026-07-28"
+_CENTER = re.compile(r"[A-Z0-9][A-Z0-9_-]{0,63}")
+_RESULTS = {
+    "WRITE_APPROVAL_REQUIRED": "PENDING",
+    "WRITE_EXECUTING": "EXECUTING",
+    "WRITE_REJECTED": "REJECTED",
+    "WRITE_EXPIRED": "EXPIRED",
+    "WRITE_OUTCOME_UNKNOWN": "UNKNOWN",
+    "WRITE_RECONCILED": "RECONCILED",
+    "WRITE_KEY_CONFLICT": "CONFLICT",
+}
+_MAX_REPLY = 65536
+
+
+class GatewayUnavailable(Exception):
+    """The gateway response cannot establish the current workflow state."""
+
+
+@dataclass(frozen=True)
+class ProcurementGateway:
+    endpoint: str
+    issuer: str
+    client_id: str
+    signing_key_file: str
+    access_file: str
+    ca_file: str | None
+
+    @classmethod
+    def configured(cls) -> ProcurementGateway | None:
+        endpoint = os.getenv("OCTOP_PROCUREMENT_MCP_ENDPOINT", "")
+        if not endpoint:
+            return None
+        issuer = validate_endpoint(os.getenv("OCTOP_WORKLOAD_ISSUER", ""))
+        endpoint = validate_endpoint(endpoint)
+        client_id = os.getenv("OCTOP_PROCUREMENT_CLIENT_ID", "")
+        key = os.getenv("OCTOP_PROCUREMENT_CLIENT_KEY_FILE", "")
+        access = os.getenv("OCTOP_PROCUREMENT_ACCESS_FILE", "")
+        if (
+            not issuer.endswith("/identity")
+            or not endpoint.endswith("/modern")
+            or not re.fullmatch(r"octop-[a-f0-9-]{36}", client_id)
+            or not key
+            or not access
+        ):
+            raise ValueError("Incomplete procurement gateway configuration")
+        return cls(endpoint, issuer, client_id, key, access, os.getenv("OCTOP_PROCUREMENT_CA_FILE"))
+
+    @property
+    def fingerprint(self) -> str:
+        fields = [self.endpoint, self.issuer, self.client_id, _TOOL]
+        return hashlib.sha256(json.dumps(fields).encode()).hexdigest()
+
+    def allowed_centers(self, user_id: int) -> list[str]:
+        with Path(self.access_file).open("rb") as stream:
+            payload = stream.read(_MAX_REPLY + 1)
+        if len(payload) > _MAX_REPLY:
+            raise ValueError("Procurement access configuration is too large")
+        directory = json.loads(payload)
+        if not isinstance(directory, dict):
+            raise ValueError("Invalid procurement access configuration")
+        allowed = directory.get(str(user_id), [])
+        if not isinstance(allowed, list) or any(
+            not isinstance(center, str) or not _CENTER.fullmatch(center) for center in allowed
+        ):
+            raise ValueError("Invalid cost center configuration")
+        return sorted(set(allowed))
+
+    async def run(self, arguments: dict[str, Any]) -> tuple[str, str | None, dict[str, str] | None]:
+        token_endpoint = self.issuer + "/v1/token"
+        context = ssl.create_default_context(cafile=self.ca_file)
+        key = Path(self.signing_key_file).read_bytes()
+        now = int(time.time())
+        try:
+            assertion = jwt.encode(
+                {
+                    "iss": self.client_id,
+                    "sub": self.client_id,
+                    "aud": token_endpoint,
+                    "iat": now,
+                    "exp": now + 30,
+                    "jti": uuid.uuid4().hex,
+                },
+                key,
+                algorithm="RS256",
+            )
+        except jwt.PyJWTError as exc:
+            raise GatewayUnavailable() from exc
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(20, connect=5),
+            follow_redirects=False,
+            trust_env=False,
+            verify=context,
+        ) as client:
+            token_body = await _post(
+                client,
+                token_endpoint,
+                data={
+                    "grant_type": "client_credentials",
+                    "client_id": self.client_id,
+                    "client_assertion_type": ASSERTION_TYPE,
+                    "client_assertion": assertion,
+                },
+            )
+            access = token_body.get("access_token")
+            if (
+                token_body.get("token_type") != "Bearer"
+                or not isinstance(access, str)
+                or not re.fullmatch(r"[A-Za-z0-9_.-]{1,8192}", access)
+            ):
+                raise GatewayUnavailable()
+            call_id = uuid.uuid4().hex
+            reply = await _post(
+                client,
+                self.endpoint,
+                headers={
+                    "Authorization": f"Bearer {access}",
+                    "Mcp-Method": "tools/call",
+                    "Mcp-Name": _TOOL,
+                    "MCP-Protocol-Version": _PROTOCOL,
+                    "Accept": "application/json, text/event-stream",
+                },
+                json={
+                    "jsonrpc": "2.0",
+                    "id": call_id,
+                    "method": "tools/call",
+                    "params": {
+                        "name": _TOOL,
+                        "arguments": arguments,
+                        "_meta": {
+                            "io.modelcontextprotocol/protocolVersion": _PROTOCOL,
+                            "io.modelcontextprotocol/clientCapabilities": {},
+                        },
+                    },
+                },
+            )
+        if reply.get("jsonrpc") != "2.0" or reply.get("id") != call_id:
+            raise GatewayUnavailable()
+        result = reply.get("result")
+        if not isinstance(result, dict) or not isinstance(result.get("structuredContent"), dict):
+            raise GatewayUnavailable()
+        data = result["structuredContent"]
+        if result.get("isError") is True:
+            state = _RESULTS.get(data.get("code")) if isinstance(data.get("code"), str) else None
+            request_id = data.get("write_request_id")
+            if state is None:
+                raise GatewayUnavailable()
+            return state, _uuid(request_id), None
+        requisition_id = data.get("requisition_id")
+        status = data.get("status")
+        if (
+            data.get("asset_id") != arguments["asset_id"]
+            or not isinstance(requisition_id, str)
+            or not 1 <= len(requisition_id) <= 128
+            or not isinstance(status, str)
+            or not 1 <= len(status) <= 32
+        ):
+            raise GatewayUnavailable()
+        return "SUCCEEDED", None, {"requisition_id": requisition_id, "status": status}
+
+
+def _uuid(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return str(uuid.UUID(value))
+    except ValueError:
+        return None
+
+
+async def _post(client: httpx.AsyncClient, url: str, **options: Any) -> dict[str, Any]:
+    try:
+        async with client.stream("POST", url, **options) as response:
+            response.raise_for_status()
+            content = bytearray()
+            async for chunk in response.aiter_bytes():
+                if len(content) + len(chunk) > _MAX_REPLY:
+                    raise GatewayUnavailable()
+                content.extend(chunk)
+            result = json.loads(content)
+    except (httpx.HTTPError, ValueError) as exc:
+        raise GatewayUnavailable() from exc
+    if not isinstance(result, dict):
+        raise GatewayUnavailable()
+    return result

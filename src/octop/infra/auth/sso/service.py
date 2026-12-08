@@ -181,7 +181,20 @@ class SsoService:
         elif kind == "wecom":
             agent_raw = extra.get("agent_id", "")
             agent_id = str(agent_raw).strip() if agent_raw is not None else ""
+            directory_required = extra.get("directory_required", False)
+            if not isinstance(directory_required, bool):
+                raise ValueError("WeCom directory_required must be a boolean")
             extra = {"agent_id": agent_id}
+            if directory_required:
+                extra["directory_required"] = True
+            if (
+                current is not None
+                and self._string(body, "client_id", current, "") != current.client_id
+                and self._services.sso_repo.has_bound_identities(current.id)
+            ):
+                raise ValueError(
+                    "Remove the existing WeCom identity bindings before changing Corp ID"
+                )
         elif kind == "dingtalk":
             extra = {}
 
@@ -324,6 +337,10 @@ class SsoService:
 
         if not subject:
             return self._error_redirect(frontend, "invalid_token")
+        if provider.kind == "wecom" and not self._services.sso_repo.wecom_member_allowed(
+            provider, subject
+        ):
+            return self._error_redirect(frontend, "disabled")
         try:
             if login_state.user_id is not None:
                 user = await self._user_manager.bind_sso_identity(
@@ -372,7 +389,12 @@ class SsoService:
             raise ValueError("invalid or expired SSO login code")
         row = self._user_manager.get_row(consumed["user_id"])
         user = self._user_manager.get_by_id(consumed["user_id"])
-        if user is None or row is None or row.disabled:
+        if (
+            user is None
+            or row is None
+            or row.disabled
+            or not self._services.sso_repo.wecom_user_allowed(user.id)
+        ):
             raise ValueError("SSO user is unavailable")
         self._services.audit_repo.write(
             actor=user.username, action="auth.oidc_login", target=user.username

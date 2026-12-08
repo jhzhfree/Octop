@@ -7,7 +7,7 @@ import secrets
 from functools import partial
 from typing import Any, Literal, cast
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
@@ -231,3 +231,24 @@ async def test_oauth_provider(
         )
     except ValueError as exc:
         raise _bad_request(exc) from exc
+
+
+@router.get("/oauth/providers/wecom/directory")
+async def directory_status(
+    _: Any = Depends(require_permission("sso")),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    return cast(dict[str, Any], server.services.sso_repo.wecom_directory_status())
+
+
+@router.post("/oauth/providers/wecom/directory")
+async def sync_directory(
+    _: Any = Depends(require_permission("sso")),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    from octop.infra.auth.sso.wecom_directory import synchronize
+
+    try:
+        return await synchronize(server.services.sso_repo)
+    except ValueError as exc:
+        raise HTTPException(502, str(exc)) from exc

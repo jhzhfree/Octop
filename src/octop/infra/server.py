@@ -256,6 +256,7 @@ class OctopServer:
         self.plugin_manager: PluginManager | None = None
         self.wizard_tokens = WizardTokenStore(ttl_seconds=300)
         self._enterprise_task: asyncio.Task[None] | None = None
+        self._directory_task: asyncio.Task[None] | None = None
         self._started = False
         self._started_at: int | None = None
         self._sso_service: SsoService | None = None
@@ -596,6 +597,11 @@ class OctopServer:
             token_signer=_sign_user_token,
         )
 
+        if os.environ.get("OCTOP_WECOM_DIRECTORY_SECRET_FILE") and self._directory_task is None:
+            from octop.infra.auth.sso.wecom_directory import refresh_directory
+
+            self._directory_task = asyncio.create_task(refresh_directory(services.sso_repo))
+
         self.app_runtime = AppRuntime(
             agent_registry=registry,
             gateway=gateway,
@@ -667,6 +673,11 @@ class OctopServer:
                 with suppress(asyncio.CancelledError):
                     await self._enterprise_task
                 self._enterprise_task = None
+            if self._directory_task is not None:
+                self._directory_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await self._directory_task
+                self._directory_task = None
             await agently_auth.close()
             if self.app_runtime is not None:
                 rt = self.app_runtime
@@ -722,7 +733,7 @@ class OctopServer:
 
         level = os.environ.get("OCTOP_LOG_LEVEL", "info").upper()
         root.setLevel(getattr(logging, level, logging.INFO))
-        if root.level > logging.DEBUG:
+        if root.level > logging.DEBUG or os.environ.get("OCTOP_WECOM_DIRECTORY_SECRET_FILE"):
             # httpx logs full request URLs at INFO, leaking query-string
             # secrets (OAuth access_token, corpsecret) into the log file.
             logging.getLogger("httpx").setLevel(logging.WARNING)

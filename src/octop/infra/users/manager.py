@@ -469,7 +469,7 @@ class UserManager:
         if row is None:
             return None
         now = int(time.time())
-        if row.disabled:
+        if row.disabled or not self._services.sso_repo.wecom_user_allowed(row.id):
             return None
         if not row.password_hash:
             return None

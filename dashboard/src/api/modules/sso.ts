@@ -90,7 +90,7 @@ export interface OauthAppConfig {
   client_id: string;
   has_client_secret: boolean;
   redirect_uri?: string;
-  extra: { region?: string; agent_id?: string };
+  extra: { region?: string; agent_id?: string; directory_required?: boolean };
 }
 
 export interface OauthAppConfigPut {
@@ -98,7 +98,12 @@ export interface OauthAppConfigPut {
   display_name?: string;
   client_id?: string;
   client_secret?: string;
-  extra?: { region?: string; agent_id?: string };
+  extra?: { region?: string; agent_id?: string; directory_required?: boolean };
+}
+
+export interface WecomDirectoryStatus {
+  member_count: number;
+  synced_at: number | null;
 }
 
 /** @deprecated Prefer OauthAppConfig */
@@ -151,6 +156,12 @@ export const ssoApi = {
     return request<OidcConfigTestResult>(`/auth/oauth/providers/${kind}/test`, {
       method: "POST",
     });
+  },
+  getWecomDirectory(): Promise<WecomDirectoryStatus> {
+    return request("/auth/oauth/providers/wecom/directory");
+  },
+  syncWecomDirectory(): Promise<WecomDirectoryStatus> {
+    return request("/auth/oauth/providers/wecom/directory", { method: "POST" });
   },
   /** @deprecated Prefer getOauthProvider("feishu") */
   getFeishuConfig(): Promise<OauthAppConfig> {
