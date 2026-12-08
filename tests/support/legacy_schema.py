@@ -11,3 +11,9 @@ def remove_v49_guards_for_fixture(connection):
         "octop_schema_floor_delete",
     ):
         connection.execute(f"DROP TRIGGER IF EXISTS {name}")
+
+
+def prepare_pre49_fixture(connection):
+    """Remove later schema objects before a disposable test rewinds its version."""
+    remove_v49_guards_for_fixture(connection)
+    connection.execute("DROP TABLE IF EXISTS goal_handoffs")

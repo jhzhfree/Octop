@@ -23,7 +23,7 @@ from octop.infra.db.repos.mattermost_maintenance import MattermostMaintenanceRep
 from tests.integration.test_mattermost_ingress import PATH, send
 from tests.integration.test_mattermost_ingress import ingress as ingress
 from tests.integration.test_scene_execution_offline import scene_runtime as scene_runtime
-from tests.support.legacy_schema import remove_v49_guards_for_fixture
+from tests.support.legacy_schema import prepare_pre49_fixture
 
 
 def rows(e, table):
@@ -43,7 +43,7 @@ def archive(name):
 
 def simulate_unsafe_47(e):
     with e.db.transaction() as conn:
-        remove_v49_guards_for_fixture(conn)
+        prepare_pre49_fixture(conn)
         conn.execute("UPDATE _schema_version SET version=47")
         conn.execute(
             "INSERT INTO mattermost_retired_intakes VALUES(?, 'schema047_unknown_legacy_history', 0)",
@@ -60,14 +60,14 @@ async def test_upgrade_never_permanently_retires_without_operator_consent(ingres
     original = rows(e, "mattermost_intakes")
     with e.db.transaction() as conn:
         conn.execute("DROP TABLE mattermost_retired_intakes")
-        remove_v49_guards_for_fixture(conn)
+        prepare_pre49_fixture(conn)
         conn.execute("UPDATE _schema_version SET version=46")
         conn.execute("UPDATE mattermost_brokers SET enabled=?", (enabled,))
     run_migrations(e.db)
     assert rows(e, "mattermost_retired_intakes") == []
     assert rows(e, "mattermost_intakes") == original
     assert rows(e, "mattermost_brokers")[0]["enabled"] == enabled
-    assert rows(e, "_schema_version")[0]["version"] == 49
+    assert rows(e, "_schema_version")[0]["version"] == 50
 
 
 @pytest.mark.asyncio
@@ -76,7 +76,7 @@ async def test_47_failure_rolls_back_empty_table_and_version(ingress):
     assert (await send(e)).status_code == 201
     with e.db.transaction() as conn:
         conn.execute("DROP TABLE mattermost_retired_intakes")
-        remove_v49_guards_for_fixture(conn)
+        prepare_pre49_fixture(conn)
         conn.execute("UPDATE _schema_version SET version=46")
         conn.execute(
             "CREATE TRIGGER fail47 BEFORE UPDATE ON _schema_version "
@@ -328,7 +328,7 @@ async def test_48_fences_historical_resume_without_creating_retirement(ingress):
     e = ingress
     assert (await send(e)).status_code == 201
     with e.db.transaction() as conn:
-        remove_v49_guards_for_fixture(conn)
+        prepare_pre49_fixture(conn)
         conn.execute("UPDATE _schema_version SET version=47")
         conn.execute(
             "INSERT INTO audit_log(ts,actor,action,target,payload) VALUES(101, 'local-maintenance', 'mattermost.maintenance.retire_and_resume','fixture-broker','{}')"
@@ -387,11 +387,11 @@ async def test_real_old_startup_clamp_resume_chain_then_database_guards(ingress,
             == e.key
         )
         run_migrations(e.db)
-        assert rows(e, "_schema_version")[0]["version"] == 49
+        assert rows(e, "_schema_version")[0]["version"] == 50
         assert rows(e, "mattermost_brokers")[0]["enabled"] == 0
         with pytest.raises(sqlite3.IntegrityError, match="SCHEMA_DOWNGRADE_BLOCKED"):
             old_migrate(old_db)
-        assert rows(e, "_schema_version")[0]["version"] == 49
+        assert rows(e, "_schema_version")[0]["version"] == 50
         with pytest.raises(IntakeError, match="MAINTENANCE_SCHEMA_REQUIRED"):
             old_maintenance.plan("fixture-broker")
         # Fault injection removes only the schema guards in this temporary DB.
