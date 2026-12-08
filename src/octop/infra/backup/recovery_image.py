@@ -18,6 +18,7 @@ from typing import IO, Any
 from octop.infra.backup.manifest import MANIFEST_VERSION, BackupManifest
 from octop.infra.backup.recovery_workspace import stage_workspaces
 from octop.infra.db.migrate import _max_discovered_version, run_migrations, sqlite_guard_objects
+from octop.infra.db.migration_lock import sqlite_migration_lock_path
 from octop.infra.db.pool import SqlitePool
 from octop.infra.db.sqlite_path import RECOVERY_QUARANTINE_FILE, RECOVERY_QUARANTINE_XATTR
 from octop.infra.errors import ErrorCode, OctopError
@@ -300,6 +301,8 @@ def create_recovery_image(
             prepared = bundle / "octop.db"
             manifest = _extract_database(archive, prepared)
             result = _prepare_database(prepared, manifest, source_hash)
+            # The private staging database is closed. The mutex is local to its preparation.
+            sqlite_migration_lock_path(prepared).unlink(missing_ok=True)
             if any(
                 Path(str(prepared) + suffix).exists() for suffix in ("-wal", "-shm", "-journal")
             ):

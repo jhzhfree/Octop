@@ -16,6 +16,10 @@ from pathlib import Path
 from octop.infra.db.sqlite_path import prepare_sqlite_path, validate_open_path
 
 
+def sqlite_migration_lock_path(database: Path) -> Path:
+    return database.with_name(database.name + ".migration-lock")
+
+
 @contextmanager
 def sqlite_migration_lock(connection: sqlite3.Connection) -> Iterator[None]:
     # Use SQLite's OS locking on a separate file: legacy migration helpers may
@@ -26,7 +30,7 @@ def sqlite_migration_lock(connection: sqlite3.Connection) -> Iterator[None]:
     if not filename:
         raise RuntimeError("DATABASE_MIGRATION_FILE_REQUIRED")
     database = Path(filename).resolve()
-    mutex_path = database.with_name(database.name + ".migration-lock")
+    mutex_path = sqlite_migration_lock_path(database)
     if mutex_path.resolve() != mutex_path:
         raise RuntimeError("DATABASE_MIGRATION_LOCK_UNSAFE")
     mutex_path, expected = prepare_sqlite_path(mutex_path)

@@ -121,6 +121,10 @@ async def test_enabling_reindexes_documents_when_model_changes(
         assert model == "new-model"
         settings_set("knowledge_embedding_model", model)
 
+    async def ready(**_kwargs: object) -> str:
+        return "ready"
+
+    monkeypatch.setattr(knowledge_bases, "ensure_local_embedding_deps_async", ready)
     monkeypatch.setattr(knowledge_bases, "set_feature_enabled", set_feature)
     monkeypatch.setattr(
         knowledge_bases,

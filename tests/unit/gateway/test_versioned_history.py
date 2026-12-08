@@ -536,7 +536,7 @@ def test_rebind_is_rejected_before_closing_old_database(archive, monkeypatch):
     server.app_runtime.history_archive = archive
     open_database = MagicMock()
     monkeypatch.setattr("octop.infra.db.rebind.open_database", open_database)
-    with pytest.raises(OctopError, match="Restart"):
+    with pytest.raises(OctopError, match="versioned history"):
         rebind_control_plane(server)
     open_database.assert_not_called()
     server.services.db.close.assert_not_called()

@@ -110,6 +110,8 @@ def test_migration_upgrades_existing_42_database_without_changing_users(tmp_path
         assert AuthRenewBucketRepo(pool).admit(1, 100) == 0
         with pool.connect() as conn:
             assert conn.execute("SELECT username FROM users").fetchone()[0] == "existing"
-            assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 43
+            assert conn.execute("SELECT version FROM _schema_version").fetchone()[
+                0
+            ] == migrate._max_discovered_version("sqlite")
     finally:
         pool.close()
