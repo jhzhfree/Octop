@@ -641,6 +641,8 @@ class ExternalKnowledgeService:
                 "INVALID_ARGUMENT", f"unsupported kind: {row.kind}", origin=row.kind
             )
         spec = self.to_spec(row)
+        if row.kind == "akb-employee":
+            spec = self.employee_management_spec(spec, user_id)
         creds = self.credentials_for(row)
         try:
             async with asyncio.timeout(spec.timeout_seconds):
@@ -709,6 +711,8 @@ class ExternalKnowledgeService:
                 "INVALID_ARGUMENT", f"unsupported kind: {row.kind}", origin=row.kind
             )
         spec = self.to_spec(row)
+        if row.kind == "akb-employee":
+            spec = self.employee_management_spec(spec, user_id)
         return await adapter.list_refs(spec, self.credentials_for(row))
 
     def _require_legacy_management(self, row: ExternalSourceRow) -> None:
@@ -716,6 +720,10 @@ class ExternalKnowledgeService:
             from octop.infra.errors import ErrorCode, OctopError
 
             raise OctopError.localized(ErrorCode.AGENT_IDENTITY_NOT_READY)
+
+    @staticmethod
+    def employee_management_spec(spec: ExternalSourceSpec, user_id: int) -> ExternalSourceSpec:
+        return replace(spec, octop_identity=OctopIdentity(str(user_id), "octop-management"))
 
     async def search_source(
         self,
@@ -728,6 +736,8 @@ class ExternalKnowledgeService:
     ) -> dict[str, Any]:
         row = self._require_manage(source_id, user_id=user_id, is_admin=is_admin)
         spec = self.to_spec(row)
+        if row.kind == "akb-employee":
+            spec = self.employee_management_spec(spec, user_id)
         try:
             async with asyncio.timeout(spec.timeout_seconds):
                 result = await self._search_spec(spec, query, top_k=top_k or spec.top_k)
@@ -774,6 +784,10 @@ class ExternalKnowledgeService:
                 is_admin=spec.octop_identity.is_admin,
             )
         creds = self.credentials_for(row)
+        if spec.kind == "akb-employee":
+            result = await adapter.search(spec, creds, query, top_k=top_k)
+            self._require_unchanged_result(row)
+            return result
         if self.auth_type(row) == "agent":
             if not isinstance(creds.get("agent_identity"), dict) or not creds["agent_identity"].get(
                 "simple"

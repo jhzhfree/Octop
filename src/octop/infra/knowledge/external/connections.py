@@ -133,7 +133,9 @@ class Connections:
             "api_key": values.get("api_key", "").strip(),
             "api_key_header": values.get("api_key_header", ""),
         }
-        if kind in {"akb-mcp", "akb-rest"} and not (credential["api_key"] or instance_id):
+        if kind in {"akb-mcp", "akb-rest", "akb-employee"} and not (
+            credential["api_key"] or instance_id
+        ):
             raise ExternalSourceError("INVALID_CREDENTIALS", "AKB service Key is required")
         connection_id = new_ulid()
         self.repo.create_connection(
@@ -233,7 +235,7 @@ class Connections:
                 retire_reference(KeyStore(self.sources._secret_repo, ""), reference, self.repo)
 
     async def probe(self, connection_id: str, user_id: int, is_admin: bool) -> dict[str, Any]:
-        """Check transport and service credential only; never invoke retrieval or assume an Agent."""
+        """Check transport and credential availability without invoking retrieval."""
         import asyncio
 
         from octop.infra.knowledge.external.adapters._auth import auth_headers
@@ -243,7 +245,7 @@ class Connections:
         row = self.source(connection_id, user_id, is_admin)
         code = ""
         try:
-            if row.kind not in {"akb-mcp", "akb-rest"}:
+            if row.kind not in {"akb-mcp", "akb-rest", "akb-employee"}:
                 raise ExternalSourceError(
                     "INVALID_ARGUMENT", "connection-only checks support AKB protocols"
                 )
@@ -273,9 +275,10 @@ class Connections:
                     adapter = get_adapter(row.kind)
                     if adapter is None:
                         raise ExternalSourceError("INVALID_ARGUMENT", "unsupported connection kind")
-                    result = await adapter.probe(
-                        self.sources.to_spec(row), {**creds, "auth_type": "agent"}
-                    )
+                    spec = self.sources.to_spec(row)
+                    if row.kind == "akb-employee":
+                        spec = self.sources.employee_management_spec(spec, user_id)
+                    result = await adapter.probe(spec, {**creds, "auth_type": "agent"})
                     if not result.ok:
                         raise ExternalSourceError(
                             "PROBE_FAILED", "no retrieval capability advertised"
@@ -313,4 +316,7 @@ class Connections:
         adapter = get_adapter(row.kind)
         if adapter is None:
             raise ExternalSourceError("INVALID_ARGUMENT", "unsupported connection kind")
-        return await adapter.list_refs(self.sources.to_spec(row), self.sources.credentials_for(row))
+        spec = self.sources.to_spec(row)
+        if row.kind == "akb-employee":
+            spec = self.sources.employee_management_spec(spec, user_id)
+        return await adapter.list_refs(spec, self.sources.credentials_for(row))

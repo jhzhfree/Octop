@@ -10,6 +10,7 @@ from typing import Any
 SOURCE_KINDS: tuple[str, ...] = (
     "akb-mcp",
     "akb-rest",
+    "akb-employee",
     "ragflow",
     "weknora",
     "standard-retrieval",

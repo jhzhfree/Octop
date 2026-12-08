@@ -63,6 +63,7 @@ const TARGET_TYPES = [
 const KIND_COLORS: Record<string, string> = {
   "akb-mcp": "geekblue",
   "akb-rest": "blue",
+  "akb-employee": "cyan",
   ragflow: "purple",
   weknora: "cyan",
   "standard-retrieval": "green",
@@ -1217,7 +1218,9 @@ export default function ExternalKnowledgePage() {
                       loading={checkingConnection === row.connection_id}
                       disabled={
                         !row.enabled ||
-                        !["akb-mcp", "akb-rest"].includes(row.kind)
+                        !["akb-mcp", "akb-rest", "akb-employee"].includes(
+                          row.kind,
+                        )
                       }
                       onClick={() => void checkConnection(row)}
                     >
@@ -1798,7 +1801,9 @@ export default function ExternalKnowledgePage() {
             rules={[
               {
                 required:
-                  ["akb-mcp", "akb-rest"].includes(connectionKind) &&
+                  ["akb-mcp", "akb-rest", "akb-employee"].includes(
+                    connectionKind,
+                  ) &&
                   (connectionEditor === "new" ||
                     !connectionEditor?.has_credentials),
                 message: t("externalKnowledge.missingServiceKey"),
@@ -2187,6 +2192,8 @@ export default function ExternalKnowledgePage() {
               extra={
                 formKind === "akb-mcp"
                   ? t("externalKnowledge.refHintMcp")
+                  : formKind === "akb-employee"
+                  ? t("externalKnowledge.employeeRefHint")
                   : t("externalKnowledge.refHint")
               }
               rules={
@@ -2207,7 +2214,7 @@ export default function ExternalKnowledgePage() {
                   name="ref"
                   noStyle
                   rules={
-                    formKind.startsWith("akb-")
+                    formKind.startsWith("akb-") && formKind !== "akb-employee"
                       ? [
                           {
                             required: true,

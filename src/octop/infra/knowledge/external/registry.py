@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from octop.infra.knowledge.external.adapters import (
     FunctionAdapter,
+    akb_employee,
     akb_mcp,
     akb_rest,
     ragflow,
@@ -19,6 +20,12 @@ _ADAPTERS: dict[str, FunctionAdapter] = {
         _search=akb_mcp.search,
         _probe=akb_mcp.probe,
         _refs=akb_mcp.list_refs,
+    ),
+    "akb-employee": FunctionAdapter(
+        origin=akb_employee.ORIGIN,
+        _search=akb_employee.search,
+        _probe=akb_employee.probe,
+        _refs=akb_employee.list_refs,
     ),
     "akb-rest": FunctionAdapter(
         origin=akb_rest.ORIGIN,
