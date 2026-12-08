@@ -968,9 +968,9 @@ class ExternalKnowledgeService:
         )
         return {
             "status": "partial"
-            if warnings and fused
+            if warnings and groups
             else "failed"
-            if warnings and len(warnings) == len(runtime_specs)
+            if warnings
             else "ok"
             if fused
             else "empty",

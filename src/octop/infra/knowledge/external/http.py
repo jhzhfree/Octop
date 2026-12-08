@@ -220,6 +220,7 @@ async def _request(
     max_bytes: int,
     status_map: Mapping[int, str] | None,
     code_map: Mapping[str, str] | None,
+    retry_transient: bool,
 ) -> Any:
     rpc = (payload or {}).get("method")
     read_tool = ((payload or {}).get("params") or {}).get("name") if rpc == "tools/call" else None
@@ -255,7 +256,12 @@ async def _request(
                 "TIMEOUT", "retrieval deadline exceeded", origin=origin
             ) from exc
         except ExternalSourceError as exc:
-            if attempt or not readonly or exc.code not in {"RATE_LIMITED", "UPSTREAM_ERROR"}:
+            if (
+                attempt
+                or not retry_transient
+                or not readonly
+                or exc.code not in {"RATE_LIMITED", "UPSTREAM_ERROR"}
+            ):
                 raise
             await asyncio.sleep(min(0.1, max(0, deadline - asyncio.get_running_loop().time())))
     raise AssertionError("unreachable")
@@ -271,6 +277,7 @@ async def post_json(
     max_bytes: int = MAX_RESPONSE_BYTES,
     status_map: Mapping[int, str] | None = None,
     code_map: Mapping[str, str] | None = None,
+    retry_transient: bool = True,
 ) -> Any:
     """POST JSON and decode the response, mapping every failure to a sanitized error."""
     return await _request(
@@ -283,6 +290,7 @@ async def post_json(
         max_bytes=max_bytes,
         status_map=status_map,
         code_map=code_map,
+        retry_transient=retry_transient,
     )
 
 
@@ -295,6 +303,7 @@ async def get_json(
     max_bytes: int = MAX_RESPONSE_BYTES,
     status_map: Mapping[int, str] | None = None,
     code_map: Mapping[str, str] | None = None,
+    retry_transient: bool = True,
 ) -> Any:
     """GET JSON and decode the response, mapping every failure to a sanitized error."""
     return await _request(
@@ -307,4 +316,5 @@ async def get_json(
         max_bytes=max_bytes,
         status_map=status_map,
         code_map=code_map,
+        retry_transient=retry_transient,
     )

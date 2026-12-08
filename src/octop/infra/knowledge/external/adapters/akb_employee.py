@@ -26,12 +26,14 @@ from octop.infra.knowledge.external.types import (
     ExternalSourceError,
     ExternalSourceSpec,
     SourceProbeResult,
+    SourceWarning,
 )
 
 ORIGIN = "akb-employee"
 _PREFIX = "/api/v1/external"
 _STATUS = {401: "INVALID_CREDENTIALS", 403: "FORBIDDEN", 429: "RATE_LIMITED"}
 _REF = re.compile(r"KB_[A-Za-z0-9_-]{1,124}")
+_RETRY = {"TRANSPORT_ERROR", "UPSTREAM_ERROR"}
 
 
 def _endpoint(spec: ExternalSourceSpec) -> str:
@@ -71,14 +73,59 @@ def _headers(spec: ExternalSourceSpec, creds: dict[str, Any]) -> dict[str, str]:
     }
 
 
-async def list_refs(spec: ExternalSourceSpec, creds: dict[str, Any]) -> list[dict[str, str]]:
-    response = await get_json(
-        _endpoint(spec) + "/bases",
-        headers=_headers(spec, creds),
-        timeout_seconds=spec.timeout_seconds,
-        origin=ORIGIN,
-        status_map=_STATUS,
-    )
+async def _read(
+    spec: ExternalSourceSpec,
+    creds: dict[str, Any],
+    deadline: float,
+    *,
+    ref: str = "",
+    query: str = "",
+    top_k: int = 1,
+) -> Any:
+    endpoint = _endpoint(spec)
+    loop = asyncio.get_running_loop()
+    for attempt in range(2):
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            raise ExternalSourceError("TIMEOUT", "retrieval deadline exceeded", origin=ORIGIN)
+        headers = _headers(spec, creds)
+        try:
+            if ref:
+                return await post_json(
+                    endpoint + "/retrievals",
+                    headers={
+                        **headers,
+                        "Content-Type": "application/json",
+                        "X-Knowledge-Base-Id": ref,
+                    },
+                    payload={"knowledgeBaseId": ref, "question": query, "topK": top_k},
+                    timeout_seconds=remaining,
+                    origin=ORIGIN,
+                    status_map=_STATUS,
+                    retry_transient=False,
+                )
+            return await get_json(
+                endpoint + "/bases",
+                headers=headers,
+                timeout_seconds=remaining,
+                origin=ORIGIN,
+                status_map=_STATUS,
+                retry_transient=False,
+            )
+        except ExternalSourceError as exc:
+            # A retry needs a new assertion because the upstream may already have consumed this one.
+            if attempt or exc.code not in _RETRY or deadline - loop.time() <= 0.1:
+                raise
+            await asyncio.sleep(0.1)
+    raise AssertionError("unreachable")
+
+
+async def list_refs(
+    spec: ExternalSourceSpec, creds: dict[str, Any], *, deadline: float | None = None
+) -> list[dict[str, str]]:
+    if deadline is None:
+        deadline = asyncio.get_running_loop().time() + spec.timeout_seconds
+    response = await _read(spec, creds, deadline)
     refs = {}
     for row in extract_items(response, keys=("bases",)):
         if not isinstance(row, dict):
@@ -104,7 +151,7 @@ def _keywords(text: str) -> set[str]:
 async def search(
     spec: ExternalSourceSpec, creds: dict[str, Any], query: str, *, top_k: int
 ) -> ExternalSearchResult:
-    endpoint = _endpoint(spec)
+    deadline = asyncio.get_running_loop().time() + spec.timeout_seconds
     if spec.ref:
         if not _REF.fullmatch(spec.ref):
             raise ExternalSourceError(
@@ -112,7 +159,7 @@ async def search(
             )
         selected = [spec.ref]
     else:
-        catalog = await list_refs(spec, creds)
+        catalog = await list_refs(spec, creds, deadline=deadline)
         terms = _keywords(query)
         ranked = sorted(
             catalog,
@@ -125,25 +172,31 @@ async def search(
     count = max(1, min(top_k, MAX_TOP_K))
 
     async def retrieve(ref: str) -> list[ExternalChunk]:
-        response = await post_json(
-            endpoint + "/retrievals",
-            headers={
-                **_headers(spec, creds),
-                "Content-Type": "application/json",
-                "X-Knowledge-Base-Id": ref,
-            },
-            payload={"knowledgeBaseId": ref, "question": query, "topK": count},
-            timeout_seconds=spec.timeout_seconds,
-            origin=ORIGIN,
-            status_map=_STATUS,
-        )
+        response = await _read(spec, creds, deadline, ref=ref, query=query, top_k=count)
         return normalize_chunks(extract_items(response, keys=("chunks",)), origin=ORIGIN, ref=ref)
 
-    groups = await asyncio.gather(*(retrieve(ref) for ref in selected))
+    outcomes = await asyncio.gather(*(retrieve(ref) for ref in selected), return_exceptions=True)
+    chunks: list[ExternalChunk] = []
+    failures: list[ExternalSourceError] = []
+    completed = 0
+    for outcome in outcomes:
+        if isinstance(outcome, ExternalSourceError) and outcome.code != "INVALID_CREDENTIALS":
+            failures.append(outcome)
+        elif isinstance(outcome, BaseException):
+            raise outcome
+        else:
+            completed += 1
+            chunks.extend(outcome)
+    if failures and not completed:
+        raise failures[0]
     return ExternalSearchResult(
-        chunks=filter_chunks(
-            [chunk for group in groups for chunk in group], min_score=spec.min_score, limit=count
-        )
+        chunks=filter_chunks(chunks, min_score=spec.min_score, limit=count),
+        warnings=[
+            SourceWarning(
+                ORIGIN, code, "one or more knowledge bases could not be searched", spec.binding_id
+            )
+            for code in dict.fromkeys(failure.code for failure in failures)
+        ],
     )
 
 

@@ -803,3 +803,4 @@ Octop 的个人及项目工作区使用部署批准的存储。AKB 管理知识�
 - 当前 Octop 工程架构、公开接口和目录登录说明。 [架构](../architecture.md) · [API 参考](../api.md) · [LDAP 接入](../ldap.md)
 - 已有 AKB 集成及检索交付边界。 [AKB 集成](../akb-integration.md) · [AKB 检索交付边界](../ai-tagent/akb-retrieval-delivery-boundary.md)
 - 当前分支的既有发布验收记录与待验证项。 [发布就绪评估](../release-readiness.md)
+- 整体设计与当前实现的差距、开发顺序和多系统验收场景。 [实现差距与多系统验收](../ai-tagent/implementation-gap.md)
