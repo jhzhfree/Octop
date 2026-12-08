@@ -26,6 +26,7 @@ async def test_selects_from_current_employee_catalog_and_uses_fresh_assertions(m
 
     async def post(url, *, headers, payload, **kwargs):
         assert url.endswith("/employee/retrievals")
+        assert headers["Content-Type"] == "application/json"
         assert headers["X-Knowledge-Base-Id"] == payload["knowledgeBaseId"]
         calls.append((payload["knowledgeBaseId"], headers["X-Octop-Identity"]))
         return {

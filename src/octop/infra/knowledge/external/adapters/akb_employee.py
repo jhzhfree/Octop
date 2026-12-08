@@ -127,7 +127,11 @@ async def search(
     async def retrieve(ref: str) -> list[ExternalChunk]:
         response = await post_json(
             endpoint + "/retrievals",
-            headers={**_headers(spec, creds), "X-Knowledge-Base-Id": ref},
+            headers={
+                **_headers(spec, creds),
+                "Content-Type": "application/json",
+                "X-Knowledge-Base-Id": ref,
+            },
             payload={"knowledgeBaseId": ref, "question": query, "topK": count},
             timeout_seconds=spec.timeout_seconds,
             origin=ORIGIN,
