@@ -44,6 +44,12 @@
 4. 验收覆盖越权成本中心、提交人自审、拒绝和超时、重复确认以及 ERP 单号。出现结果未知的申请时，由审批人员在 enterprise-mcp 对账。
 5. 员工点击 **刷新状态** 查询审批进度或对账结果。对账完成后显示已确认写入或未写入。验证刷新可从待审批变为已批准待写入，并且 ERP 写入次数保持一致。正常受理显示返回的 ERP 单号，已丢失的回执通过 ERP 账套查询。
 
+### ERP 测试与生产隔离
+
+在 enterprise-mcp 给 ERP 分别登记测试和生产连接，使用各自的 HTTPS 入口、账套和固定服务账号。每个环境发布单独的采购 MCP 服务，保留工具名 `create_purchase_requisition`，并绑定该环境的后台操作。注册面向各自端点的 Octop 工作负载。每套 Octop 部署通过 `OCTOP_PROCUREMENT_MCP_ENDPOINT` 连接指定服务，员工成本中心授权随部署配置。[ERP 连接目录示例](https://github.com/jhzhfree/enterprise-mcp/blob/feature/ai-tagent-platform-phase1/docs/examples/erp-environments.connectors.json)
+
+让测试申请进入已批准状态，在网关停用测试连接后刷新该申请，确认原批准已失效。生产连接仍可用独立账号审批、写入和接收回执。恢复测试连接后，用新申请验证目标账套和回执，并在网关分别筛选两条连接的审计事件。
+
 采购已使用真实服务通过本地 HTTPS 联调，ERP 使用隔离测试实现。Octop 与实际运行的 AKB 后端通过 HTTPS 验证了员工目录、检索、无权库拒绝和旧固定库绑定，检索片段由测试服务提供。企业微信使用分页和成员状态测试响应。上线前需要用企业微信测试企业验证通讯录权限和成员状态，并按实际 ERP 的接口、认证、字段和幂等约定在测试账套验收。 [完整平台设计](../design/ai-tagent-platform-design.md) · [发布检查](../release-readiness.md)
 
 从统一身份配置到员工私人专家的完整使用路径、数据作用域和验收办法见 [一期产品操作与验收](product-delivery.md)。
