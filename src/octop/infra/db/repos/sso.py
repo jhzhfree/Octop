@@ -494,15 +494,27 @@ class SsoRepo:
         subject = self._wecom_subject(provider, user_id)
         return subject is None or self.wecom_member_allowed(provider, subject, session_started)
 
-    def wecom_workload_generation(self, user_id: int) -> str | None:
+    def wecom_workload_membership(self, user_id: int) -> tuple[str | None, bool]:
+        """Return the current generation and whether the directory confirms removal."""
         provider = self.get_by_kind("wecom")
         if provider is None or provider.extra.get("directory_required") is not True:
-            return "local"
+            return "local", False
         subject = self._wecom_subject(provider, user_id)
         if subject is None:
-            return "local"
-        member = self._active_wecom_member(provider, subject)
-        return str(member[1]) if member is not None and member[1] > 0 else None
+            return "local", False
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT m.enabled, m.active_generation FROM wecom_directory_snapshots s "
+                "LEFT JOIN wecom_directory_members m ON m.provider_id=s.provider_id AND m.subject=? "
+                "WHERE s.provider_id=? AND s.corp_id=? AND s.completed_at>=?",
+                (subject, provider.id, provider.client_id, now_ts() - 3600),
+            ).fetchone()
+        if row is None:
+            return None, False
+        if not row["enabled"]:
+            return None, True
+        generation = int(row["active_generation"])
+        return (str(generation) if generation > 0 else None), False
 
     def create_login_state(
         self,

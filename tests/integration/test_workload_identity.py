@@ -90,6 +90,9 @@ async def test_enroll_exchange_replay_and_revoke(identity_client) -> None:
     ticket = response.json()
     client_id = ticket["client_id"]
     status = f"/api/identity/v1/workloads/{client_id}"
+    revocation = f"/identity/v1/workloads/{client_id}/revocation-state"
+    gateway = {"Authorization": "Bearer " + STATUS_SECRET}
+    assert (await client.get(revocation, headers=gateway)).status_code == 503
     page = (await client.get("/api/identity/v1/workloads?limit=1", headers=auth)).json()
     assert page[0]["client_id"] == client_id and page[0]["status"] == "pending"
     assert "ticket" not in page[0] and "ticket_hash" not in page[0]
@@ -156,6 +159,7 @@ async def test_enroll_exchange_replay_and_revoke(identity_client) -> None:
     ).status_code == 401
 
     assert (await client.delete(status, headers=auth)).status_code == 204
+    assert (await client.get(revocation, headers=gateway)).json() == {"active": False}
     revoked = (await client.get(status, headers=auth)).json()
     assert revoked["status"] == "revoked"
     assert "public_key" not in revoked and "ticket_hash" not in revoked
@@ -223,12 +227,15 @@ async def test_directory_generation_rotates_after_reactivation_even_within_one_s
     )
     assert enrolled.status_code == 201
     path = f"/identity/v1/workloads/{client_id}/policy"
+    revocation = f"/identity/v1/workloads/{client_id}/revocation-state"
     gateway = {"Authorization": "Bearer " + STATUS_SECRET}
     assert (await client.get(path, headers=admin)).status_code == 401
+    assert (await client.get(revocation, headers=admin)).status_code == 401
     active = await client.get(path, headers=gateway)
     assert active.headers["cache-control"] == "no-store"
     baseline = active.json()
     assert baseline["active"] is True and len(baseline["generation"]) == 64
+    assert (await client.get(revocation, headers=gateway)).json() == baseline
 
     async def exchange(employee_id: int):
         return await client.post(
@@ -248,11 +255,21 @@ async def test_directory_generation_rotates_after_reactivation_even_within_one_s
     assert token.status_code == 200
     initial = jwt.decode(token.json()["access_token"], options={"verify_signature": False})
     assert initial["workload_generation"] == baseline["generation"]
+    with services.db.transaction() as connection:
+        connection.execute(
+            "UPDATE wecom_directory_snapshots SET completed_at=0 WHERE provider_id=?",
+            (provider.id,),
+        )
+    assert (await client.get(path, headers=gateway)).json() == {"active": False}
+    assert (await client.get(revocation, headers=gateway)).status_code == 503
+    assert (await exchange(owner.id)).status_code == 401
+
     repo.publish_wecom_directory(provider, start + 1, enabled_member, [])
     assert (await client.get(path, headers=gateway)).json() == baseline
 
     repo.publish_wecom_directory(provider, start + 2, {}, [])
     assert (await client.get(path, headers=gateway)).json() == {"active": False}
+    assert (await client.get(revocation, headers=gateway)).json() == {"active": False}
     assert (await exchange(owner.id)).status_code == 401
 
     repo.publish_wecom_directory(provider, start + 3, enabled_member, [])
@@ -269,5 +286,6 @@ async def test_directory_generation_rotates_after_reactivation_even_within_one_s
             "UPDATE wecom_directory_members SET active_generation=0 WHERE subject=?", ("worker",)
         )
     assert (await client.get(path, headers=gateway)).json() == {"active": False}
+    assert (await client.get(revocation, headers=gateway)).status_code == 503
     repo.publish_wecom_directory(provider, start + 4, enabled_member, [])
     assert (await client.get(path, headers=gateway)).json()["generation"] != restored["generation"]

@@ -78,21 +78,24 @@ def mount_workload_identity(app: FastAPI, server: OctopServer) -> None:
     if status_secret is not None and not _STATUS_SECRET.fullmatch(status_secret):
         raise ValueError("Workload status requires a dedicated high-entropy bearer secret")
 
-    def agent_policy(agent_id: str) -> WorkloadPolicy | None:
+    def agent_authorization(agent_id: str) -> tuple[WorkloadPolicy | None, bool]:
         services = server.services
         if services is None:
-            return None
+            return None, False
         agent = services.repos.agent_repo.get(agent_id)
         if agent is None or not agent.enabled or agent.user_id is None:
-            return None
+            return None, True
         owner = services.user_repo.get(agent.user_id)
         if owner is None or owner.disabled:
-            return None
-        membership = services.sso_repo.wecom_workload_generation(agent.user_id)
+            return None, True
+        membership, removed = services.sso_repo.wecom_workload_membership(agent.user_id)
         if membership is None:
-            return None
+            return None, removed
         generation = hashlib.sha256(json.dumps([agent_id, agent.user_id, membership]).encode())
-        return WorkloadPolicy(agent.user_id, generation.hexdigest())
+        return WorkloadPolicy(agent.user_id, generation.hexdigest()), False
+
+    def agent_policy(agent_id: str) -> WorkloadPolicy | None:
+        return agent_authorization(agent_id)[0]
 
     def agent_enabled(agent_id: str) -> bool:
         return agent_policy(agent_id) is not None
@@ -100,12 +103,15 @@ def mount_workload_identity(app: FastAPI, server: OctopServer) -> None:
     if status_secret is not None:
         expected_authorization = ("Bearer " + status_secret).encode()
 
+        def policy_request_authorized(request: Request) -> bool:
+            headers = request.headers.getlist("authorization")
+            return len(headers) == 1 and hmac.compare_digest(
+                headers[0].encode(), expected_authorization
+            )
+
         @router.get("/identity/v1/workloads/{client_id}/policy", include_in_schema=False)
         def workload_policy(client_id: str, request: Request) -> JSONResponse:
-            headers = request.headers.getlist("authorization")
-            if len(headers) != 1 or not hmac.compare_digest(
-                headers[0].encode(), expected_authorization
-            ):
+            if not policy_request_authorized(request):
                 return _oauth_error("invalid_client", 401)
             if not re.fullmatch(r"octop-[a-f0-9-]{36}", client_id):
                 return JSONResponse({"active": False}, headers=_NO_STORE)
@@ -115,6 +121,25 @@ def mount_workload_identity(app: FastAPI, server: OctopServer) -> None:
                 {"active": True, "generation": policy.generation} if policy else {"active": False}
             )
             return JSONResponse(payload, headers=_NO_STORE)
+
+        @router.get("/identity/v1/workloads/{client_id}/revocation-state", include_in_schema=False)
+        def revocation_state(client_id: str, request: Request) -> JSONResponse:
+            if not policy_request_authorized(request):
+                return _oauth_error("invalid_client", 401)
+            if not re.fullmatch(r"octop-[a-f0-9-]{36}", client_id):
+                return _oauth_error("temporarily_unavailable", 503)
+            info = identity.status(client_id, int(time.time()))
+            if info and info["status"] == "revoked":
+                return JSONResponse({"active": False}, headers=_NO_STORE)
+            if info and info["status"] == "active":
+                policy, revoked = agent_authorization(info["agent_id"])
+                if revoked:
+                    return JSONResponse({"active": False}, headers=_NO_STORE)
+                if policy:
+                    return JSONResponse(
+                        {"active": True, "generation": policy.generation}, headers=_NO_STORE
+                    )
+            return _oauth_error("temporarily_unavailable", 503)
 
     @router.post("/api/identity/v1/agent-enrollment-tickets", status_code=201)
     def approve(body: Approval, user: User = Depends(admin)) -> JSONResponse:
