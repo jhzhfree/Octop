@@ -7,7 +7,7 @@ import secrets
 from functools import partial
 from typing import Any, Literal, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
@@ -43,6 +43,7 @@ class OauthProviderPutBody(BaseModel):
     issuer: str | None = None
     client_id: str | None = None
     client_secret: str | None = None
+    directory_secret: str | None = None
     scopes: str | None = None
     dashboard_origin: str | None = None
     extra: dict[str, Any] | None = None
@@ -233,15 +234,31 @@ async def test_oauth_provider(
         raise _bad_request(exc) from exc
 
 
-@router.get("/oauth/providers/wecom/directory")
+@router.get("/oauth/providers/wecom/directory", summary="Get WeCom directory sync status")
 async def directory_status(
     _: Any = Depends(require_permission("sso")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    return cast(dict[str, Any], server.services.sso_repo.wecom_directory_status())
+    from octop.infra.auth.sso.wecom_directory import directory_status as status
+
+    return status(server.services.sso_repo)
 
 
-@router.post("/oauth/providers/wecom/directory")
+@router.get(
+    "/oauth/providers/wecom/directory/entries", summary="List synced WeCom departments and members"
+)
+async def directory_entries(
+    limit: int = Query(default=30, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=100_000),
+    _: Any = Depends(require_permission("sso")),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    return cast(
+        dict[str, Any], server.services.sso_repo.wecom_directory_entries(limit=limit, offset=offset)
+    )
+
+
+@router.post("/oauth/providers/wecom/directory", summary="Sync WeCom members and departments")
 async def sync_directory(
     _: Any = Depends(require_permission("sso")),
     server: Any = Depends(get_server),
@@ -249,6 +266,6 @@ async def sync_directory(
     from octop.infra.auth.sso.wecom_directory import synchronize
 
     try:
-        return await synchronize(server.services.sso_repo)
+        return await synchronize(server.services.sso_repo, server.services.secret_repo)
     except ValueError as exc:
         raise HTTPException(502, str(exc)) from exc

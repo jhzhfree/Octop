@@ -67,7 +67,7 @@ async def test_upgrade_never_permanently_retires_without_operator_consent(ingres
     assert rows(e, "mattermost_retired_intakes") == []
     assert rows(e, "mattermost_intakes") == original
     assert rows(e, "mattermost_brokers")[0]["enabled"] == enabled
-    assert rows(e, "_schema_version")[0]["version"] == 52
+    assert rows(e, "_schema_version")[0]["version"] == 53
 
 
 @pytest.mark.asyncio
@@ -387,11 +387,11 @@ async def test_real_old_startup_clamp_resume_chain_then_database_guards(ingress,
             == e.key
         )
         run_migrations(e.db)
-        assert rows(e, "_schema_version")[0]["version"] == 52
+        assert rows(e, "_schema_version")[0]["version"] == 53
         assert rows(e, "mattermost_brokers")[0]["enabled"] == 0
         with pytest.raises(sqlite3.IntegrityError, match="SCHEMA_DOWNGRADE_BLOCKED"):
             old_migrate(old_db)
-        assert rows(e, "_schema_version")[0]["version"] == 52
+        assert rows(e, "_schema_version")[0]["version"] == 53
         with pytest.raises(IntakeError, match="MAINTENANCE_SCHEMA_REQUIRED"):
             old_maintenance.plan("fixture-broker")
         # Fault injection removes only the schema guards in this temporary DB.

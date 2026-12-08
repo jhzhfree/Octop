@@ -19,6 +19,7 @@ import { apiErrorMessage } from "../../../utils/apiError";
 import { copyText } from "../../../utils/copyText";
 import SsoAppProviderShell from "./SsoAppProviderShell";
 import SsoProviderCard from "./SsoProviderCard";
+import WecomDirectoryEntriesDialog from "./WecomDirectoryEntriesDialog";
 import type { OauthProviderDef } from "./oauthProviders";
 import styles from "./index.module.less";
 
@@ -30,6 +31,8 @@ interface OauthFormValues {
   region?: "feishu" | "lark";
   agent_id?: string;
   directory_required?: boolean;
+  directory_sync_enabled?: boolean;
+  directory_secret?: string;
 }
 
 interface OauthProviderCardProps {
@@ -97,6 +100,7 @@ function OauthProviderCardLive({
   const [dirty, setDirty] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [directory, setDirectory] = useState<WecomDirectoryStatus>();
+  const [directoryOpen, setDirectoryOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [copiedDomain, setCopiedDomain] = useState(false);
   const hydratingRef = useRef(false);
@@ -114,6 +118,8 @@ function OauthProviderCardLive({
         client_id: config.client_id,
         client_secret: undefined,
         directory_required: config.extra?.directory_required === true,
+        directory_sync_enabled: config.extra?.directory_sync_enabled === true,
+        directory_secret: undefined,
         region: config.extra?.region === "lark" ? "lark" : "feishu",
         agent_id:
           typeof config.extra?.agent_id === "string"
@@ -166,9 +172,13 @@ function OauthProviderCardLive({
           ...body.extra,
           agent_id: values.agent_id?.trim() || "",
           directory_required: values.directory_required === true,
+          directory_sync_enabled: values.directory_sync_enabled === true,
         };
+        body.directory_secret = values.directory_secret?.trim() || undefined;
       }
       applyConfig(await ssoApi.putOauthProvider(provider.kind, body));
+      if (provider.kind === "wecom")
+        setDirectory(await ssoApi.getWecomDirectory());
       message.success(
         t("adminSso.oauthSaved", { name: t(provider.defaultNameKey) }),
       );
@@ -312,6 +322,28 @@ function OauthProviderCardLive({
       {provider.hasAgentId && (
         <>
           <Form.Item
+            name="directory_secret"
+            label={t("adminSso.directorySecret")}
+            extra={
+              directory?.credential_source
+                ? t(
+                    `adminSso.directoryCredential_${directory.credential_source}`,
+                  )
+                : undefined
+            }
+          >
+            <Input.Password autoComplete="new-password" maxLength={512} />
+          </Form.Item>
+          <Form.Item
+            name="directory_sync_enabled"
+            label={t("adminSso.directorySchedule", {
+              minutes: directory?.interval_minutes ?? 15,
+            })}
+            valuePropName="checked"
+          >
+            <Switch />
+          </Form.Item>
+          <Form.Item
             name="directory_required"
             label={t("adminSso.directoryRequired")}
             valuePropName="checked"
@@ -329,9 +361,20 @@ function OauthProviderCardLive({
             <p>
               {t("adminSso.directorySynced", {
                 count: directory.member_count,
+                departments: directory.department_count,
                 date: new Date(directory.synced_at * 1000).toLocaleString(),
               })}
             </p>
+          )}
+          {directory?.synced_at != null && (
+            <Button type="link" onClick={() => setDirectoryOpen(true)}>
+              {t("adminSso.directoryEntries")}
+            </Button>
+          )}
+          {directoryOpen && (
+            <WecomDirectoryEntriesDialog
+              onClose={() => setDirectoryOpen(false)}
+            />
           )}
         </>
       )}

@@ -23,6 +23,7 @@ class MattermostMaintenanceRepo:
             50,
             51,
             52,
+            53,
         ):
             raise IntakeError(409, "MAINTENANCE_SCHEMA_REQUIRED")
         row = conn.execute(

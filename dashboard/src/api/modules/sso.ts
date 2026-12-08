@@ -83,6 +83,13 @@ export interface LdapConfigTestResult {
   detected_subject_attribute?: string | null;
 }
 
+type OauthAppExtra = {
+  region?: string;
+  agent_id?: string;
+  directory_required?: boolean;
+  directory_sync_enabled?: boolean;
+};
+
 export interface OauthAppConfig {
   kind: string;
   enabled: boolean;
@@ -90,7 +97,7 @@ export interface OauthAppConfig {
   client_id: string;
   has_client_secret: boolean;
   redirect_uri?: string;
-  extra: { region?: string; agent_id?: string; directory_required?: boolean };
+  extra: OauthAppExtra;
 }
 
 export interface OauthAppConfigPut {
@@ -98,12 +105,28 @@ export interface OauthAppConfigPut {
   display_name?: string;
   client_id?: string;
   client_secret?: string;
-  extra?: { region?: string; agent_id?: string; directory_required?: boolean };
+  directory_secret?: string;
+  extra?: OauthAppExtra;
 }
 
 export interface WecomDirectoryStatus {
   member_count: number;
+  department_count: number;
   synced_at: number | null;
+  credential_source: "managed" | "file" | null;
+  interval_minutes: number;
+}
+
+export interface WecomDirectoryEntries {
+  members: {
+    subject: string;
+    display_name: string;
+    enabled: boolean;
+    department_ids: number[];
+    user_id: number | null;
+  }[];
+  departments: { id: number; parent_id: number; name: string }[];
+  has_more: boolean;
 }
 
 /** @deprecated Prefer OauthAppConfig */
@@ -162,6 +185,16 @@ export const ssoApi = {
   },
   syncWecomDirectory(): Promise<WecomDirectoryStatus> {
     return request("/auth/oauth/providers/wecom/directory", { method: "POST" });
+  },
+  listWecomDirectoryEntries(
+    limit: number,
+    offset: number,
+    signal: AbortSignal,
+  ): Promise<WecomDirectoryEntries> {
+    return request(
+      `/auth/oauth/providers/wecom/directory/entries?limit=${limit}&offset=${offset}`,
+      { signal },
+    );
   },
   /** @deprecated Prefer getOauthProvider("feishu") */
   getFeishuConfig(): Promise<OauthAppConfig> {

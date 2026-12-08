@@ -163,6 +163,7 @@ class SsoService:
         current = self._services.sso_repo.get_by_kind(kind)
         secret = body.get("client_secret")
         encrypted_secret: bytes | None = None
+        encrypted_directory_secret: bytes | None = None
         if isinstance(secret, str) and secret:
             encrypted_secret = encrypt_secret(secret_repo or self._services.secret_repo, secret)
 
@@ -182,11 +183,19 @@ class SsoService:
             agent_raw = extra.get("agent_id", "")
             agent_id = str(agent_raw).strip() if agent_raw is not None else ""
             directory_required = extra.get("directory_required", False)
-            if not isinstance(directory_required, bool):
-                raise ValueError("WeCom directory_required must be a boolean")
-            extra = {"agent_id": agent_id}
+            sync_enabled = extra.get("directory_sync_enabled", False)
+            if not isinstance(directory_required, bool) or not isinstance(sync_enabled, bool):
+                raise ValueError("WeCom directory switches must be booleans")
+            extra = {"agent_id": agent_id, "directory_sync_enabled": sync_enabled}
             if directory_required:
                 extra["directory_required"] = True
+            directory_secret = body.get("directory_secret")
+            if isinstance(directory_secret, str) and directory_secret.strip():
+                if len(directory_secret) > 512:
+                    raise ValueError("WeCom directory credential is too long")
+                encrypted_directory_secret = encrypt_secret(
+                    secret_repo or self._services.secret_repo, directory_secret.strip()
+                )
             if (
                 current is not None
                 and self._string(body, "client_id", current, "") != current.client_id
@@ -226,6 +235,7 @@ class SsoService:
             scopes=self._string(body, "scopes", current, adapter.default_scopes),
             dashboard_origin=dashboard_origin,
             extra=extra,
+            directory_secret_enc=encrypted_directory_secret,
         )
         if provider.issuer.strip():
             self._discovery.invalidate(provider.issuer)

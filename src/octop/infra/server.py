@@ -597,10 +597,12 @@ class OctopServer:
             token_signer=_sign_user_token,
         )
 
-        if os.environ.get("OCTOP_WECOM_DIRECTORY_SECRET_FILE") and self._directory_task is None:
+        if self._directory_task is None:
             from octop.infra.auth.sso.wecom_directory import refresh_directory
 
-            self._directory_task = asyncio.create_task(refresh_directory(services.sso_repo))
+            self._directory_task = asyncio.create_task(
+                refresh_directory(services.sso_repo, services.secret_repo)
+            )
 
         self.app_runtime = AppRuntime(
             agent_registry=registry,
@@ -733,11 +735,10 @@ class OctopServer:
 
         level = os.environ.get("OCTOP_LOG_LEVEL", "info").upper()
         root.setLevel(getattr(logging, level, logging.INFO))
-        if root.level > logging.DEBUG or os.environ.get("OCTOP_WECOM_DIRECTORY_SECRET_FILE"):
-            # httpx logs full request URLs at INFO, leaking query-string
-            # secrets (OAuth access_token, corpsecret) into the log file.
-            logging.getLogger("httpx").setLevel(logging.WARNING)
-            logging.getLogger("httpcore").setLevel(logging.WARNING)
+        # OAuth providers can include credentials in request URLs, including
+        # credentials configured after startup from the identity administration page.
+        logging.getLogger("httpx").setLevel(logging.WARNING)
+        logging.getLogger("httpcore").setLevel(logging.WARNING)
 
     def _ensure_jwt_secret(self) -> None:
         assert self.services is not None

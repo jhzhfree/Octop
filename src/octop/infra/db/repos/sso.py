@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -103,6 +104,20 @@ class SsoLoginStateRow:
         )
 
 
+@dataclass(frozen=True)
+class WecomDirectoryMember:
+    enabled: bool
+    display_name: str = ""
+    department_ids: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True)
+class WecomDirectoryDepartment:
+    id: int
+    parent_id: int
+    name: str
+
+
 class SsoRepo:
     def __init__(self, db: DatabasePool) -> None:
         self._db = db
@@ -162,6 +177,7 @@ class SsoRepo:
         scopes: str,
         dashboard_origin: str | None,
         extra: dict[str, Any] | None = None,
+        directory_secret_enc: bytes | None = None,
     ) -> SsoProviderRow:
         ts = now_ts()
         extra_json = _extra_json(extra)
@@ -226,6 +242,13 @@ class SsoRepo:
                     extra_json=extra_json,
                     ts=ts,
                 )
+            if directory_secret_enc is not None:
+                conn.execute(
+                    "INSERT INTO wecom_directory_settings(provider_id, corp_id, secret_enc) "
+                    "VALUES (?, ?, ?) ON CONFLICT(provider_id) DO UPDATE SET "
+                    "corp_id=excluded.corp_id, secret_enc=excluded.secret_enc",
+                    (provider_id, client_id, directory_secret_enc),
+                )
             row = conn.execute(
                 "SELECT * FROM sso_providers WHERE id = ?", (provider_id,)
             ).fetchone()
@@ -288,28 +311,102 @@ class SsoRepo:
             ).fetchone()
         return row is not None
 
+    def wecom_directory_secret(self, provider: SsoProviderRow) -> bytes | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT secret_enc FROM wecom_directory_settings WHERE provider_id=? AND corp_id=?",
+                (provider.id, provider.client_id),
+            ).fetchone()
+        return bytes(row["secret_enc"]) if row else None
+
     def wecom_directory_status(self) -> dict[str, Any]:
         provider = self.get_by_kind("wecom")
         if provider is None:
-            return {"required": False, "synced_at": None, "member_count": 0}
+            return {
+                "required": False,
+                "scheduled": False,
+                "synced_at": None,
+                "member_count": 0,
+                "department_count": 0,
+            }
         with self._db.connect() as conn:
             row = conn.execute(
                 "SELECT completed_at, (SELECT COUNT(*) FROM wecom_directory_members m "
-                "WHERE m.provider_id=s.provider_id) AS member_count "
+                "WHERE m.provider_id=s.provider_id) AS member_count, "
+                "(SELECT COUNT(*) FROM wecom_directory_departments d "
+                "WHERE d.provider_id=s.provider_id) AS department_count "
                 "FROM wecom_directory_snapshots s WHERE provider_id=? AND corp_id=?",
                 (provider.id, provider.client_id),
             ).fetchone()
         return {
             "required": provider.extra.get("directory_required") is True,
+            "scheduled": provider.extra.get("directory_sync_enabled") is True
+            or provider.extra.get("directory_required") is True,
             "synced_at": int(row["completed_at"]) if row else None,
             "member_count": int(row["member_count"]) if row else 0,
+            "department_count": int(row["department_count"]) if row else 0,
+        }
+
+    def wecom_directory_entries(self, *, limit: int, offset: int) -> dict[str, Any]:
+        provider = self.get_by_kind("wecom")
+        if provider is None:
+            return {"members": [], "departments": [], "has_more": False}
+        # Keep related records on one snapshot even if a sync commits between reads.
+        with self._db.transaction() as conn:
+            if self._db.dialect == "postgresql":
+                conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            rows = conn.execute(
+                "SELECT m.subject, m.display_name, m.enabled, m.department_ids_json, i.user_id "
+                "FROM wecom_directory_members m "
+                "JOIN wecom_directory_snapshots s ON s.provider_id=m.provider_id "
+                "LEFT JOIN user_sso_identities i ON i.provider_id=m.provider_id AND i.subject=m.subject "
+                "WHERE s.provider_id=? AND s.corp_id=? ORDER BY m.subject LIMIT ? OFFSET ?",
+                (provider.id, provider.client_id, limit + 1, offset),
+            ).fetchall()
+            departments = conn.execute(
+                "SELECT d.department_id AS id, d.parent_id, d.name FROM wecom_directory_departments d "
+                "JOIN wecom_directory_snapshots s ON s.provider_id=d.provider_id "
+                "WHERE s.provider_id=? AND s.corp_id=? ORDER BY d.parent_id, d.department_id",
+                (provider.id, provider.client_id),
+            ).fetchall()
+        return {
+            "members": [
+                {
+                    "subject": row["subject"],
+                    "display_name": row["display_name"],
+                    "enabled": bool(row["enabled"]),
+                    "department_ids": json.loads(row["department_ids_json"]),
+                    "user_id": row["user_id"],
+                }
+                for row in rows[:limit]
+            ],
+            "departments": [dict(row) for row in departments],
+            "has_more": len(rows) > limit,
         }
 
     def publish_wecom_directory(
-        self, provider: SsoProviderRow, started_at: int, members: dict[str, bool]
+        self,
+        provider: SsoProviderRow,
+        started_at: int,
+        members: dict[str, WecomDirectoryMember],
+        departments: Sequence[WecomDirectoryDepartment],
+        *,
+        expected_secret: bytes | None = None,
     ) -> dict[str, Any]:
         now = now_ts()
         with self._db.transaction() as conn:
+            # Lock the provider row before checking what credential is current.
+            locked = conn.execute(
+                "UPDATE sso_providers SET updated_at=updated_at WHERE id=? AND client_id=?",
+                (provider.id, provider.client_id),
+            )
+            setting = conn.execute(
+                "SELECT secret_enc FROM wecom_directory_settings WHERE provider_id=? AND corp_id=?",
+                (provider.id, provider.client_id),
+            ).fetchone()
+            stored = bytes(setting["secret_enc"]) if setting else None
+            if locked.rowcount != 1 or stored != expected_secret:
+                raise ValueError("WeCom directory configuration changed during sync")
             saved = conn.execute(
                 "INSERT INTO wecom_directory_snapshots(provider_id, corp_id, started_at, completed_at) "
                 "SELECT id, client_id, ?, ? FROM sso_providers WHERE id=? AND client_id=? "
@@ -329,11 +426,28 @@ class SsoRepo:
                 ).fetchall()
             }
             conn.execute("DELETE FROM wecom_directory_members WHERE provider_id=?", (provider.id,))
-            for subject, enabled in members.items():
+            conn.execute(
+                "DELETE FROM wecom_directory_departments WHERE provider_id=?", (provider.id,)
+            )
+            for department in departments:
                 conn.execute(
-                    "INSERT INTO wecom_directory_members(provider_id, subject, enabled, active_since) "
+                    "INSERT INTO wecom_directory_departments(provider_id, department_id, parent_id, name) "
                     "VALUES (?, ?, ?, ?)",
-                    (provider.id, subject, int(enabled), previous.get(subject, now)),
+                    (provider.id, department.id, department.parent_id, department.name),
+                )
+            for subject, member in members.items():
+                conn.execute(
+                    "INSERT INTO wecom_directory_members"
+                    "(provider_id, subject, enabled, active_since, display_name, department_ids_json) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        provider.id,
+                        subject,
+                        int(member.enabled),
+                        previous.get(subject, now),
+                        member.display_name,
+                        json.dumps(member.department_ids),
+                    ),
                 )
         return self.wecom_directory_status()
 
