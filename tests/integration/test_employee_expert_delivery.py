@@ -101,6 +101,16 @@ async def test_personal_expert_delivers_employee_knowledge_tools_memory_and_hist
     )
     package.raise_for_status()
     package_id = package.json()["id"]
+    skill = "purchase-policy"
+    skill_response = await client.post(
+        f"/api/skill-packages/{package_id}/skills",
+        headers=admin,
+        json={
+            "name": skill,
+            "content": "---\nname: purchase-policy\ndescription: Procurement rules\n---\nUse the employee knowledge library.",
+        },
+    )
+    assert skill_response.status_code == 200, skill_response.text
     draft = {
         "name": "personal-procurement",
         "providers": ["openai"],
@@ -136,10 +146,13 @@ async def test_personal_expert_delivers_employee_knowledge_tools_memory_and_hist
 
     monkeypatch.setattr(registry, "_get_or_load_mcp_tools", load)
     async with ws_connect(client._octop_app, chat_ws_path(expert, owner)) as ws:
-        await ws.send_json({"type": "user_turn", "text": "查采购制度", "mcp_servers": names})
+        await ws.send_json(
+            {"type": "user_turn", "text": "查采购制度", "mcp_servers": names, "skills": [skill]}
+        )
         frames = await ws.drain_turn()
     assert frames[-1]["type"] == "done", frames
     assert set(loads) == {(owner_id, name) for name in names}
+    assert registry.get_agent(expert).last_request["skills"] == [skill]
     loaded_tools = {tool.name: tool for tool in registry.get_agent(expert)._mcp_tools}
     for name, expected in (
         ("oa-fixture_oa_inbox", "OA-TEST-1"),
