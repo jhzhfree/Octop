@@ -1,4 +1,4 @@
-"""Fixed enterprise-mcp procurement operation using a dedicated workload key."""
+"""Fixed procurement operation using a deployment or an employee workload key."""
 
 from __future__ import annotations
 
@@ -53,6 +53,10 @@ class GatewayUnavailable(Exception):
     """The gateway response cannot establish the current workflow state."""
 
 
+class DelegationRequired(Exception):
+    """The gateway denied the employee account or its resource scope."""
+
+
 @dataclass(frozen=True)
 class ProcurementObservation:
     state: str
@@ -71,19 +75,26 @@ class ProcurementGateway:
     ca_file: str | None
 
     @classmethod
-    def configured(cls) -> ProcurementGateway | None:
+    def configured(cls, user_id: int) -> ProcurementGateway | None:
         endpoint = os.getenv("OCTOP_PROCUREMENT_MCP_ENDPOINT", "")
         if not endpoint:
             return None
         issuer = validate_endpoint(os.getenv("OCTOP_WORKLOAD_ISSUER", ""))
         endpoint = validate_endpoint(endpoint)
-        client_id = os.getenv("OCTOP_PROCUREMENT_CLIENT_ID", "")
-        key = os.getenv("OCTOP_PROCUREMENT_CLIENT_KEY_FILE", "")
+        employee_file = os.getenv("OCTOP_PROCUREMENT_EMPLOYEE_FILE", "")
+        if employee_file:
+            enrollment = _employee_enrollment(employee_file, user_id)
+            if enrollment is None:
+                return None
+            client_id, key = enrollment
+        else:
+            client_id = os.getenv("OCTOP_PROCUREMENT_CLIENT_ID", "")
+            key = os.getenv("OCTOP_PROCUREMENT_CLIENT_KEY_FILE", "")
         access = os.getenv("OCTOP_PROCUREMENT_ACCESS_FILE", "")
         if (
             not issuer.endswith("/identity")
             or not endpoint.endswith("/modern")
-            or not re.fullmatch(r"octop-[a-f0-9-]{36}", client_id)
+            or not _client_id(client_id)
             or not key
             or not access
         ):
@@ -117,6 +128,8 @@ class ProcurementGateway:
             raise GatewayUnavailable()
         data = result["structuredContent"]
         if result.get("isError") is True:
+            if data.get("code") == "EMPLOYEE_DELEGATION_REQUIRED":
+                raise DelegationRequired()
             state = _RESULTS.get(data.get("code")) if isinstance(data.get("code"), str) else None
             if state is None:
                 raise GatewayUnavailable()
@@ -259,6 +272,49 @@ def _receipt(data: Any, asset: str) -> dict[str, str]:
     ):
         raise GatewayUnavailable()
     return {"requisition_id": requisition_id, "status": status}
+
+
+def _client_id(value: str) -> bool:
+    return value.startswith("octop-") and _uuid(value[6:]) == value[6:]
+
+
+def _employee_enrollment(filename: str, user_id: int) -> tuple[str, str] | None:
+    with Path(filename).open("rb") as stream:
+        payload = stream.read(_MAX_REPLY + 1)
+    if len(payload) > _MAX_REPLY:
+        raise ValueError("Employee procurement enrollment file is too large")
+    directory = json.loads(payload, object_pairs_hook=_unique_object)
+    if not isinstance(directory, dict):
+        raise ValueError("Invalid employee procurement enrollment file")
+    client_ids, key_files = set(), set()
+    selection = None
+    for employee, config in directory.items():
+        if not re.fullmatch(r"[1-9][0-9]{0,18}", employee) or not isinstance(config, dict):
+            raise ValueError("Invalid employee procurement enrollment")
+        client_id = config.get("client_id")
+        key_file = config.get("key_file")
+        if (
+            config.keys() != {"client_id", "key_file"}
+            or not isinstance(client_id, str)
+            or not _client_id(client_id)
+            or not isinstance(key_file, str)
+            or not Path(key_file).is_absolute()
+            or client_id in client_ids
+            or key_file in key_files
+        ):
+            raise ValueError("Invalid or shared employee procurement enrollment")
+        client_ids.add(client_id)
+        key_files.add(key_file)
+        if employee == str(user_id):
+            selection = (client_id, key_file)
+    return selection
+
+
+def _unique_object(items: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(items)
+    if len(result) != len(items):
+        raise ValueError("Duplicate employee procurement configuration key")
+    return result
 
 
 def _uuid(value: Any) -> str | None:

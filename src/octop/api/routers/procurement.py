@@ -11,7 +11,11 @@ from pydantic import BaseModel, Field
 
 from octop.api.deps import current_user, get_server, require_database
 from octop.infra.knowledge.external.types import ExternalSourceError
-from octop.infra.procurement.gateway import GatewayUnavailable, ProcurementGateway
+from octop.infra.procurement.gateway import (
+    DelegationRequired,
+    GatewayUnavailable,
+    ProcurementGateway,
+)
 from octop.infra.procurement.repo import REFRESHABLE, TERMINAL, ProcurementRequests, public_request
 from octop.infra.server import OctopServer
 from octop.infra.users.identity import User
@@ -29,7 +33,7 @@ class ProcurementDraft(BaseModel):
 
 def _config(user: User) -> tuple[ProcurementGateway | None, list[str]]:
     try:
-        gateway = ProcurementGateway.configured()
+        gateway = ProcurementGateway.configured(user.id)
         return gateway, gateway.allowed_centers(user.id) if gateway else []
     except (ValueError, OSError, ExternalSourceError) as exc:
         raise HTTPException(503, "Procurement configuration is unavailable") from exc
@@ -96,6 +100,10 @@ async def advance_request(
         return public_request(row)
     try:
         state, approval, receipt = await gateway.run(json.loads(row["arguments_json"]))
+    except DelegationRequired as exc:
+        raise HTTPException(
+            403, "The employee ERP delegation does not authorize this request"
+        ) from exc
     except (GatewayUnavailable, OSError, ValueError) as exc:
         raise HTTPException(502, "Procurement gateway status is unavailable") from exc
     requests.observe(user.id, key, state, approval, receipt)

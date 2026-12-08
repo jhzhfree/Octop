@@ -34,7 +34,7 @@ async def test_employee_procurement_keeps_submission_identity_and_request_id(env
         allowed_centers=lambda user_id: ["CC-OPS"] if user_id == employee.id else [],
         run=run,
     )
-    monkeypatch.setattr(ProcurementGateway, "configured", lambda: gateway)
+    monkeypatch.setattr(ProcurementGateway, "configured", lambda _: gateway)
     root = "/api/procurement"
     draft = {
         "cost_center": "CC-OPS",
@@ -99,7 +99,7 @@ async def test_employee_can_refresh_reconciliation_without_reexecuting(env, monk
         run=run,
         status=status,
     )
-    monkeypatch.setattr(ProcurementGateway, "configured", lambda: gateway)
+    monkeypatch.setattr(ProcurementGateway, "configured", lambda _: gateway)
     root = "/api/procurement"
     created = await client.post(
         root + "/requests",
@@ -189,3 +189,38 @@ async def test_gateway_status_is_bound_to_the_request_uri_tool_and_asset(monkeyp
         with pytest.raises(GatewayUnavailable):
             await gateway.status(key, "CC-OPS")
         observed[field] = original
+
+
+def test_procurement_uses_only_the_active_employees_unique_enrollment(monkeypatch, tmp_path):
+    path = tmp_path / "employees.json"
+    first = "octop-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    second = "octop-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    alice_key = str(tmp_path / "alice.pem")
+    bob_key = str(tmp_path / "bob.pem")
+    employees = {
+        "1": {"client_id": first, "key_file": alice_key},
+        "2": {"client_id": second, "key_file": bob_key},
+    }
+    path.write_text(json.dumps(employees))
+    monkeypatch.setenv("OCTOP_PROCUREMENT_EMPLOYEE_FILE", str(path))
+    monkeypatch.setenv("OCTOP_PROCUREMENT_MCP_ENDPOINT", "https://mcp.example/modern")
+    monkeypatch.setenv("OCTOP_WORKLOAD_ISSUER", "https://identity.example/identity")
+    monkeypatch.setenv("OCTOP_PROCUREMENT_ACCESS_FILE", str(tmp_path / "cost-centers.json"))
+    monkeypatch.setenv("OCTOP_PROCUREMENT_CLIENT_ID", "octop-cccccccc-cccc-4ccc-8ccc-cccccccccccc")
+    monkeypatch.setenv("OCTOP_PROCUREMENT_CLIENT_KEY_FILE", str(tmp_path / "shared.pem"))
+
+    alice = ProcurementGateway.configured(1)
+    bob = ProcurementGateway.configured(2)
+    assert alice and bob
+    assert (alice.client_id, alice.signing_key_file) == (first, alice_key)
+    assert (bob.client_id, bob.signing_key_file) == (second, bob_key)
+    assert alice.fingerprint != bob.fingerprint
+    assert ProcurementGateway.configured(3) is None
+
+    employees["2"]["client_id"] = first
+    path.write_text(json.dumps(employees))
+    with pytest.raises(ValueError, match="shared employee"):
+        ProcurementGateway.configured(2)
+    path.write_text('{"1": {}, "1": {}}')
+    with pytest.raises(ValueError, match="Duplicate employee"):
+        ProcurementGateway.configured(1)

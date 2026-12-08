@@ -50,6 +50,19 @@
 
 让测试申请进入已批准状态，在网关停用测试连接后刷新该申请，确认原批准已失效。生产连接仍可用独立账号审批、写入和接收回执。恢复测试连接后，用新申请验证目标账套和回执，并在网关分别筛选两条连接的审计事件。
 
+### 用当前员工的 ERP 账号提交
+
+每位参与员工登记独立的 Octop 工作负载，将受众设为采购服务的同一 Modern MCP 地址。通过 `OCTOP_PROCUREMENT_EMPLOYEE_FILE` 配置由当前员工内部 ID 到工作负载的映射。私钥路径为 Octop 后端可读的绝对路径，文件由部署方维护。原有的成本中心授权文件继续生效。员工委托模式下，员工必须具有个人登记才能办理采购。
+
+```json
+{
+  "42": {"client_id": "octop-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "key_file": "/run/secrets/erp-octop-42.pem"},
+  "43": {"client_id": "octop-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "key_file": "/run/secrets/erp-octop-43.pem"}
+}
+```
+
+在 enterprise-mcp 发布绑定员工委托连接的采购工具，分别授予两位员工的工作负载和 ERP 账号。两人使用同一采购工具和成本中心时，应看到各自申请的回执，审核详情与 ERP 记录应显示对应的业务账号。撤销甲的委托后，校验其已批准申请刷新为「审批已失效」。恢复委托后再次确认旧申请仍失效，乙继续正常办理。启用员工委托时，原共用工作负载的历史申请继续绑定原目的地，使用原配置对账后再切换相关流程。[网关员工委托配置](https://github.com/jhzhfree/enterprise-mcp/blob/feature/ai-tagent-platform-phase1/docs/production.md#预配员工账号委托)
+
 采购已使用真实服务通过本地 HTTPS 联调，ERP 使用隔离测试实现。Octop 与实际运行的 AKB 后端通过 HTTPS 验证了员工目录、检索、无权库拒绝和旧固定库绑定，检索片段由测试服务提供。企业微信使用分页和成员状态测试响应。上线前需要用企业微信测试企业验证通讯录权限和成员状态，并按实际 ERP 的接口、认证、字段和幂等约定在测试账套验收。 [完整平台设计](../design/ai-tagent-platform-design.md) · [发布检查](../release-readiness.md)
 
 从统一身份配置到员工私人专家的完整使用路径、数据作用域和验收办法见 [一期产品操作与验收](product-delivery.md)。
