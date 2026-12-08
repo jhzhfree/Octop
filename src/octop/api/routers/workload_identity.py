@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable, Coroutine
 from typing import Any
 from urllib.parse import parse_qs
 
@@ -23,7 +23,7 @@ _NO_STORE = {"Cache-Control": "no-store"}
 
 
 class _IdentityRoute(APIRoute):
-    def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
         handler = super().get_route_handler()
 
         async def handle(request: Request) -> Response:
@@ -62,10 +62,13 @@ def mount_workload_identity(app: FastAPI, server: OctopServer) -> None:
         return
 
     def agent_enabled(agent_id: str) -> bool:
-        agent = server.services.repos.agent_repo.get(agent_id)
-        if agent is None or not agent.enabled:
+        services = server.services
+        if services is None:
             return False
-        owner = server.services.user_repo.get(agent.user_id)
+        agent = services.repos.agent_repo.get(agent_id)
+        if agent is None or not agent.enabled or agent.user_id is None:
+            return False
+        owner = services.user_repo.get(agent.user_id)
         return owner is not None and not owner.disabled
 
     @router.post("/api/identity/v1/agent-enrollment-tickets", status_code=201)

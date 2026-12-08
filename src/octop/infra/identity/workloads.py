@@ -267,7 +267,7 @@ class WorkloadIdentity:
             "SELECT * FROM workloads WHERE client_id = ? AND revoked_at IS NULL",
             (client_id,),
         ).fetchone()
-        if row is None:
+        if not isinstance(row, sqlite3.Row):
             raise CredentialRejected
         return row
 
