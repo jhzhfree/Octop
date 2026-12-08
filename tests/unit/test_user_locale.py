@@ -33,25 +33,23 @@ def test_user_repo_create_accepts_explicit_locale(db: SqlitePool):
     assert row.locale == "en"
 
 
-def test_legacy_users_table_gets_locale_column(tmp_path: Path):
+def test_legacy_users_table_gets_locale_column(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from octop.infra.db import migrate
+
     pool = SqlitePool(tmp_path / "legacy.db")
-    with pool.connect() as conn:
-        conn.executescript(
-            """
-            CREATE TABLE users (
-              id            INTEGER PRIMARY KEY AUTOINCREMENT,
-              username      TEXT UNIQUE NOT NULL,
-              password_hash TEXT NOT NULL,
-              role          TEXT NOT NULL,
-              display_name  TEXT,
-              disabled      INTEGER NOT NULL DEFAULT 0,
-              created_at    INTEGER NOT NULL
-            );
-            CREATE TABLE _schema_version (version INTEGER NOT NULL);
-            INSERT INTO _schema_version(version) VALUES (8);
-            INSERT INTO users(username, password_hash, role, created_at)
-            VALUES ('legacy', 'h', 'admin', 0);
-            """
+    discover = migrate._discover
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            migrate,
+            "_discover",
+            lambda dialect="sqlite": [(v, p) for v, p in discover(dialect) if v <= 8],
+        )
+        run_migrations(pool)
+    with pool.transaction() as conn:
+        conn.execute("ALTER TABLE users DROP COLUMN locale")
+        conn.execute(
+            "INSERT INTO users(username, password_hash, role, created_at) "
+            "VALUES ('legacy', 'h', 'admin', 0)"
         )
 
     run_migrations(pool)
