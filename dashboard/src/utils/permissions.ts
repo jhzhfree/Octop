@@ -63,6 +63,7 @@ export const USERS_TAB_PERMISSIONS = {
   dingtalk: "sso",
   oidc: "sso",
   ldap: "sso",
+  workloads: "admin",
 } as const;
 
 export const ADVANCED_TAB_PERMISSIONS = {

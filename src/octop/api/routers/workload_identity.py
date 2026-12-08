@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import parse_qs
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
@@ -50,10 +50,16 @@ class Enrollment(BaseModel):
 
 def mount_workload_identity(app: FastAPI, server: OctopServer) -> None:
     identity = WorkloadIdentity.from_environment()
-    if identity is None:
-        return
     router = APIRouter(tags=["workload identity"], route_class=_IdentityRoute)
     admin = require_admin()
+
+    @router.get("/api/identity/v1/config")
+    def config(_: User = Depends(admin)) -> dict[str, Any]:
+        return {"enabled": identity is not None, "issuer": identity.issuer if identity else None}
+
+    if identity is None:
+        app.include_router(router)
+        return
 
     def agent_enabled(agent_id: str) -> bool:
         agent = server.services.repos.agent_repo.get(agent_id)
@@ -71,6 +77,18 @@ def mount_workload_identity(app: FastAPI, server: OctopServer) -> None:
         except ValueError as exc:
             raise HTTPException(422, "A single HTTPS resource audience is required") from exc
         return JSONResponse(ticket, status_code=201, headers=_NO_STORE)
+
+    @router.get("/api/identity/v1/workloads")
+    def list_workloads(
+        _: User = Depends(admin),
+        offset: int = Query(0, ge=0),
+        limit: int = Query(50, ge=1, le=100),
+    ) -> list[dict[str, Any]]:
+        rows = identity.list(int(time.time()), offset=offset, limit=limit)
+        for row in rows:
+            if row["status"] == "active" and not agent_enabled(row["agent_id"]):
+                row["status"] = "agent_disabled"
+        return rows
 
     @router.get("/api/identity/v1/workloads/{client_id}")
     def status(client_id: str, _: User = Depends(admin)) -> dict[str, Any]:

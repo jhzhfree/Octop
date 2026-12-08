@@ -72,11 +72,21 @@ async def test_enroll_exchange_replay_and_revoke(identity_client) -> None:
     client, auth, agent_id = identity_client
     approval = {"agent_id": agent_id, "audience": RESOURCE}
     assert (await client.post(APPROVAL, json=approval)).status_code == 401
+    assert (await client.get("/api/identity/v1/config")).status_code == 401
+    assert (await client.get("/api/identity/v1/config", headers=auth)).json() == {
+        "enabled": True,
+        "issuer": ISSUER,
+    }
+    assert (await client.get("/api/identity/v1/workloads", headers=auth)).json() == []
+
     response = await client.post(APPROVAL, json=approval, headers=auth)
     assert response.status_code == 201, response.text
     ticket = response.json()
     client_id = ticket["client_id"]
     status = f"/api/identity/v1/workloads/{client_id}"
+    page = (await client.get("/api/identity/v1/workloads?limit=1", headers=auth)).json()
+    assert page[0]["client_id"] == client_id and page[0]["status"] == "pending"
+    assert "ticket" not in page[0] and "ticket_hash" not in page[0]
 
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     public_key = (

@@ -236,6 +236,20 @@ class WorkloadIdentity:
             ).fetchone()
         if row is None:
             return None
+        return self._status(row, now)
+
+    def list(self, now: int, *, offset: int, limit: int) -> list[dict[str, Any]]:
+        with self._connection() as conn:
+            rows = conn.execute(
+                "SELECT client_id, agent_id, audience, approved_by, approved_at,"
+                " activated_at, revoked_at FROM workloads"
+                " ORDER BY approved_at DESC, client_id DESC LIMIT ? OFFSET ?",
+                (limit, offset),
+            ).fetchall()
+        return [self._status(row, now) for row in rows]
+
+    @staticmethod
+    def _status(row: sqlite3.Row, now: int) -> dict[str, Any]:
         info = dict(row)
         if row["revoked_at"] is not None:
             info["status"] = "revoked"

@@ -5599,6 +5599,35 @@
       "set_max_agents": "设置专家上限"
     }
   },
+  "adminWorkload": {
+    "title": "智能体客户端",
+    "description": "为指定智能体和 MCP 端点批准公钥登记。",
+    "disabled": "在 Octop 服务端配置工作负载签发方、数据库和签发密钥后启用登记。",
+    "agent": "智能体",
+    "audience": "MCP 端点",
+    "approve": "签发登记凭证",
+    "refresh": "刷新",
+    "clientId": "客户端 ID",
+    "status": "状态",
+    "confirmRevoke": "撤销此客户端的换证权限？",
+    "revoke": "撤销",
+    "previous": "上一页",
+    "next": "下一页",
+    "ticketTitle": "登记凭证",
+    "ticketHint": "凭证一次有效，十分钟内可用。请通过受控渠道交付给已批准的客户端。",
+    "copy": "复制凭证",
+    "close": "关闭",
+    "copied": "凭证已复制",
+    "copyFailed": "无法复制凭证",
+    "error": "智能体客户端操作失败",
+    "statuses": {
+      "pending": "待登记",
+      "active": "已启用",
+      "agent_disabled": "智能体不可用",
+      "expired": "已过期",
+      "revoked": "已撤销"
+    }
+  },
   "adminSso": {
     "panelTitle": "单点登录",
     "panelDesc": "分别为每种登录方式配置。OpenID Connect 与飞书可同时启用，登录页会显示对应按钮。",

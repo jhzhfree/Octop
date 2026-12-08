@@ -1,6 +1,6 @@
 import { useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { IdCard, Network, Users } from "lucide-react";
+import { IdCard, KeyRound, Network, Users } from "lucide-react";
 import PageShell from "../../../layouts/PageShell";
 import TabBar, { type TabBarItem } from "../../../components/TabLabel/TabBar";
 import { TAB_ICON_SIZE } from "../../../components/TabLabel";
@@ -8,6 +8,7 @@ import { TabPanelHeader } from "../../Settings/AdvancedSettings/TabPanelHeader";
 import RolesPanel from "./RolesPanel";
 import UsersListPanel from "./UsersListPanel";
 import SsoPanel from "./SsoPanel";
+import WorkloadsPanel from "./WorkloadsPanel";
 import LdapPanel from "./LdapPanel";
 import OauthProviderCard from "./OauthProviderCard";
 import { OAUTH_APP_PROVIDERS, type OauthAppKind } from "./oauthProviders";
@@ -20,7 +21,7 @@ import dingtalkIcon from "../../../assets/channels/dingtalk.svg";
 import openidIcon from "../../../assets/providers/openid.svg";
 import styles from "./index.module.less";
 
-type TabKey = "local" | "roles" | OauthAppKind | "oidc" | "ldap";
+type TabKey = "local" | "roles" | OauthAppKind | "oidc" | "ldap" | "workloads";
 
 const OAUTH_BRAND_ICONS: Record<OauthAppKind, string> = {
   feishu: feishuIcon,
@@ -66,6 +67,7 @@ const TABS: TabBarItem<TabKey>[] = [
     labelKey: "adminUsers.tabLdap",
     icon: Network,
   },
+  { key: "workloads", labelKey: "adminWorkload.title", icon: KeyRound },
 ];
 
 function parseTab(raw: string | null): TabKey {
@@ -75,7 +77,8 @@ function parseTab(raw: string | null): TabKey {
     raw === "wecom" ||
     raw === "dingtalk" ||
     raw === "oidc" ||
-    raw === "ldap"
+    raw === "ldap" ||
+    raw === "workloads"
   ) {
     return raw;
   }
@@ -106,12 +109,13 @@ function OauthTabPanel({ kind }: { kind: OauthAppKind }) {
 
 export default function AdminUsersPage() {
   const { t } = useTranslation();
-  const { allowedTabs, activeTab, forbidden, selectTab } = useGatedSearchTabs({
-    tabs: TABS,
-    tabPermissions: USERS_TAB_PERMISSIONS,
-    parseTab,
-    querylessKey: "local",
-  });
+  const { user, allowedTabs, activeTab, forbidden, selectTab } =
+    useGatedSearchTabs({
+      tabs: TABS,
+      tabPermissions: USERS_TAB_PERMISSIONS,
+      parseTab,
+      querylessKey: "local",
+    });
 
   if (forbidden) return <ForbiddenPage />;
 
@@ -127,6 +131,17 @@ export default function AdminUsersPage() {
           description={t("adminSso.oidcDesc")}
         />
         <SsoPanel />
+      </div>
+    );
+  } else if (activeTab === "workloads") {
+    body = (
+      <div className={styles.ssoPanel}>
+        <TabPanelHeader
+          icon={<KeyRound size={22} />}
+          title={t("adminWorkload.title")}
+          description={t("adminWorkload.description")}
+        />
+        <WorkloadsPanel key={user?.id} />
       </div>
     );
   } else if (activeTab === "ldap") {

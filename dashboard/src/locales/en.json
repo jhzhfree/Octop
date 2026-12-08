@@ -5599,6 +5599,35 @@
       "set_max_agents": "Set expert limit"
     }
   },
+  "adminWorkload": {
+    "title": "Agent clients",
+    "description": "Approve public-key enrollment for an agent and a specific MCP endpoint.",
+    "disabled": "Configure the workload issuer, database and signing key on the Octop server to enable enrollment.",
+    "agent": "Agent",
+    "audience": "MCP endpoint",
+    "approve": "Issue enrollment ticket",
+    "refresh": "Refresh",
+    "clientId": "Client ID",
+    "status": "Status",
+    "confirmRevoke": "Revoke this client's ability to obtain new tokens?",
+    "revoke": "Revoke",
+    "previous": "Previous",
+    "next": "Next",
+    "ticketTitle": "Enrollment ticket",
+    "ticketHint": "The one-time ticket expires in 10 minutes. Deliver it to the approved client through a secure channel.",
+    "copy": "Copy ticket",
+    "close": "Close",
+    "copied": "Ticket copied",
+    "copyFailed": "Could not copy the ticket",
+    "error": "Agent client request failed",
+    "statuses": {
+      "pending": "Pending enrollment",
+      "active": "Active",
+      "agent_disabled": "Agent unavailable",
+      "expired": "Expired",
+      "revoked": "Revoked"
+    }
+  },
   "adminSso": {
     "panelTitle": "Single sign-on",
     "panelDesc": "Configure each login method separately. OpenID Connect and Feishu can both be enabled; the login page shows a button for each.",
