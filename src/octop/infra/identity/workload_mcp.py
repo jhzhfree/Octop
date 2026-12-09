@@ -52,11 +52,12 @@ async def authorized_workload(
     *,
     agent_id: str | None = None,
     resource: str | None = None,
+    private_key: bytes | None = None,
     post: Callable[..., Awaitable[dict[str, Any]]] = post_json,
 ) -> AsyncIterator[tuple[httpx.AsyncClient, str]]:
     endpoint = issuer + "/v1/token"
     context = ssl.create_default_context(cafile=ca_file)
-    key = Path(signing_key_file).read_bytes()
+    key = Path(signing_key_file).read_bytes() if private_key is None else private_key
     now = int(time.time())
     claims: dict[str, Any] = {
         "iss": client_id,
@@ -107,7 +108,7 @@ async def modern_rpc(
     endpoint: str,
     access: str,
     method: str,
-    name: str,
+    name: str | None,
     params: dict[str, Any],
     *,
     post: Callable[..., Awaitable[dict[str, Any]]] = post_json,
@@ -119,7 +120,7 @@ async def modern_rpc(
         headers={
             "Authorization": f"Bearer {access}",
             "Mcp-Method": method,
-            "Mcp-Name": name,
+            **({"Mcp-Name": name} if name is not None else {}),
             "MCP-Protocol-Version": _PROTOCOL,
             "Accept": "application/json, text/event-stream",
         },

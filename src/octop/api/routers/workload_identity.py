@@ -21,6 +21,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 
 from octop.api.deps import require_admin
+from octop.api.routers.jira_admin import mount_jira_admin
 from octop.infra.identity.workloads import (
     ASSERTION_TYPE,
     CredentialRejected,
@@ -69,15 +70,6 @@ def mount_workload_identity(app: FastAPI, server: OctopServer) -> None:
     def config(_: User = Depends(admin)) -> dict[str, Any]:
         return {"enabled": identity is not None, "issuer": identity.issuer if identity else None}
 
-    if identity is None:
-        app.include_router(router)
-        return
-
-    secret_file = os.environ.get("OCTOP_WORKLOAD_STATUS_SECRET_FILE")
-    status_secret = Path(secret_file).read_text(encoding="ascii").strip() if secret_file else None
-    if status_secret is not None and not _STATUS_SECRET.fullmatch(status_secret):
-        raise ValueError("Workload status requires a dedicated high-entropy bearer secret")
-
     def agent_authorization(agent_id: str) -> tuple[WorkloadPolicy | None, bool]:
         services = server.services
         if services is None:
@@ -99,6 +91,16 @@ def mount_workload_identity(app: FastAPI, server: OctopServer) -> None:
 
     def agent_enabled(agent_id: str) -> bool:
         return agent_policy(agent_id) is not None
+
+    mount_jira_admin(router, server, identity, agent_enabled)
+    if identity is None:
+        app.include_router(router)
+        return
+
+    secret_file = os.environ.get("OCTOP_WORKLOAD_STATUS_SECRET_FILE")
+    status_secret = Path(secret_file).read_text(encoding="ascii").strip() if secret_file else None
+    if status_secret is not None and not _STATUS_SECRET.fullmatch(status_secret):
+        raise ValueError("Workload status requires a dedicated high-entropy bearer secret")
 
     if status_secret is not None:
         expected_authorization = ("Bearer " + status_secret).encode()

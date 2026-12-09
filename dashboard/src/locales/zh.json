@@ -5599,6 +5599,38 @@
       "set_max_agents": "设置专家上限"
     }
   },
+  "adminJira": {
+    "title": "Jira 配置",
+    "description": "配置 Jira 的 MCP 服务，为员工私人专家绑定工作负载。",
+    "gateway": "Jira MCP 服务",
+    "endpoint": "Modern MCP HTTPS 地址",
+    "save": "保存服务地址",
+    "legacyEndpoint": "服务器配置地址",
+    "legacyError": "读取服务器的 Jira 登记失败，请检查部署配置。",
+    "identityRequired": "请先在服务器启用工作负载身份。",
+    "bindings": "专家绑定",
+    "gatewayGrantHint": "绑定后，将客户端 ID 加入 enterprise-mcp 的许可清单，并为该主体授予 Jira 工具发现、调用和项目权限，再测试连接。",
+    "expert": "员工私人专家",
+    "bind": "绑定专家",
+    "source": "配置来源",
+    "source_managed": "后台配置",
+    "source_server": "服务器配置",
+    "rebindRequired": "地址已变更，需重新绑定",
+    "clientId": "客户端 ID",
+    "actions": "操作",
+    "test": "测试连接",
+    "rebind": "重新绑定",
+    "remove": "解除绑定",
+    "confirmRebind": "重新绑定会生成新的客户端 ID 并吊销原登记。继续？",
+    "confirmRemove": "解除此专家的 Jira 绑定？",
+    "error": "无法完成 Jira 配置请求。",
+    "probe": {
+      "ready": "{{expert}} 已连接，能够发现 Jira 查询工具。",
+      "missing_tool": "{{expert}} 已连接，但查不到 Jira 查询工具。请核对发布和发现授权。",
+      "unavailable": "{{expert}} 连接未通过。请核对服务地址、证书、专家身份和网关授权。",
+      "unbound": "{{expert}} 的绑定不可用。请核对当前配置。"
+    }
+  },
   "adminWorkload": {
     "title": "智能体客户端",
     "description": "为指定智能体和 MCP 端点批准公钥登记。",

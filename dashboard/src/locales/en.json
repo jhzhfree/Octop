@@ -5599,6 +5599,38 @@
       "set_max_agents": "Set expert limit"
     }
   },
+  "adminJira": {
+    "title": "Jira setup",
+    "description": "Configure the Jira MCP service and bind private employee experts.",
+    "gateway": "Jira MCP service",
+    "endpoint": "Modern MCP HTTPS URL",
+    "save": "Save service URL",
+    "legacyEndpoint": "Server configuration URL",
+    "legacyError": "Could not read the Jira enrollment file. Check the server configuration.",
+    "identityRequired": "Enable the workload identity issuer on the server first.",
+    "bindings": "Expert bindings",
+    "gatewayGrantHint": "After binding, add the client ID to the enterprise-mcp allowlist and grant tool discovery, invocation, and project access. Then test the connection.",
+    "expert": "Private employee expert",
+    "bind": "Bind expert",
+    "source": "Configuration source",
+    "source_managed": "Admin console",
+    "source_server": "Server configuration",
+    "rebindRequired": "URL changed. Rebind the expert.",
+    "clientId": "Client ID",
+    "actions": "Actions",
+    "test": "Test connection",
+    "rebind": "Rebind",
+    "remove": "Remove binding",
+    "confirmRebind": "Rebinding creates a new client ID and revokes the previous enrollment. Continue?",
+    "confirmRemove": "Remove this expert's Jira binding?",
+    "error": "Could not complete the Jira configuration request.",
+    "probe": {
+      "ready": "{{expert}} connected and can discover the Jira tool.",
+      "missing_tool": "{{expert}} connected, but the Jira tool is missing. Check publication and discovery permissions.",
+      "unavailable": "{{expert}} could not connect. Check the service URL, TLS certificate, expert identity, and gateway permissions.",
+      "unbound": "{{expert}} has no usable Jira binding. Review the configuration."
+    }
+  },
   "adminWorkload": {
     "title": "Agent clients",
     "description": "Approve public-key enrollment for an agent and a specific MCP endpoint.",

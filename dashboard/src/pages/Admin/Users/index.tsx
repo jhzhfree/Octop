@@ -1,6 +1,6 @@
 import { useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { IdCard, KeyRound, Network, Users } from "lucide-react";
+import { IdCard, KeyRound, Network, Plug, Users } from "lucide-react";
 import PageShell from "../../../layouts/PageShell";
 import TabBar, { type TabBarItem } from "../../../components/TabLabel/TabBar";
 import { TAB_ICON_SIZE } from "../../../components/TabLabel";
@@ -9,6 +9,7 @@ import RolesPanel from "./RolesPanel";
 import UsersListPanel from "./UsersListPanel";
 import SsoPanel from "./SsoPanel";
 import WorkloadsPanel from "./WorkloadsPanel";
+import JiraPanel from "./JiraPanel";
 import LdapPanel from "./LdapPanel";
 import OauthProviderCard from "./OauthProviderCard";
 import { OAUTH_APP_PROVIDERS, type OauthAppKind } from "./oauthProviders";
@@ -21,7 +22,14 @@ import dingtalkIcon from "../../../assets/channels/dingtalk.svg";
 import openidIcon from "../../../assets/providers/openid.svg";
 import styles from "./index.module.less";
 
-type TabKey = "local" | "roles" | OauthAppKind | "oidc" | "ldap" | "workloads";
+type TabKey =
+  | "local"
+  | "roles"
+  | OauthAppKind
+  | "oidc"
+  | "ldap"
+  | "workloads"
+  | "jira";
 
 const OAUTH_BRAND_ICONS: Record<OauthAppKind, string> = {
   feishu: feishuIcon,
@@ -68,6 +76,7 @@ const TABS: TabBarItem<TabKey>[] = [
     icon: Network,
   },
   { key: "workloads", labelKey: "adminWorkload.title", icon: KeyRound },
+  { key: "jira", labelKey: "adminJira.title", icon: Plug },
 ];
 
 function parseTab(raw: string | null): TabKey {
@@ -78,7 +87,8 @@ function parseTab(raw: string | null): TabKey {
     raw === "dingtalk" ||
     raw === "oidc" ||
     raw === "ldap" ||
-    raw === "workloads"
+    raw === "workloads" ||
+    raw === "jira"
   ) {
     return raw;
   }
@@ -142,6 +152,17 @@ export default function AdminUsersPage() {
           description={t("adminWorkload.description")}
         />
         <WorkloadsPanel key={user?.id} />
+      </div>
+    );
+  } else if (activeTab === "jira") {
+    body = (
+      <div className={styles.ssoPanel}>
+        <TabPanelHeader
+          icon={<Plug size={22} />}
+          title={t("adminJira.title")}
+          description={t("adminJira.description")}
+        />
+        <JiraPanel key={user?.id} />
       </div>
     );
   } else if (activeTab === "ldap") {

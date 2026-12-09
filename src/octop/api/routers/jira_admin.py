@@ -1,0 +1,191 @@
+"""Administrator-managed Jira gateway and private expert bindings."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, Field
+
+from octop.api.deps import require_admin
+from octop.infra.db.services import RepoBundle
+from octop.infra.enterprise_assistant.jira import probe_jira
+from octop.infra.enterprise_assistant.jira_config import (
+    JiraConfigConflict,
+    bind_jira_expert,
+    legacy_jira,
+    private_expert,
+    read_jira_settings,
+    remove_jira_binding,
+    save_jira_endpoint,
+)
+from octop.infra.identity.workloads import WorkloadIdentity
+from octop.infra.knowledge.external.types import ExternalSourceError
+from octop.infra.server import OctopServer
+from octop.infra.users.identity import User
+
+_admin = require_admin()
+
+
+class ExpertChoice(BaseModel):
+    agent_id: str
+    name: str
+    owner: str
+
+
+class BindingView(BaseModel):
+    agent_id: str
+    client_id: str | None
+    source: Literal["managed", "server"]
+    status: Literal["configured", "rebind_required", "removed"]
+
+
+class JiraConfigView(BaseModel):
+    identity_enabled: bool
+    endpoint: str | None
+    server_endpoint: str | None
+    server_error: bool
+    experts: list[ExpertChoice]
+    bindings: list[BindingView]
+
+
+class EndpointChange(BaseModel):
+    endpoint: str = Field(min_length=1, max_length=512)
+
+
+class BindingChange(BaseModel):
+    expected_client_id: str | None = Field(default=None, max_length=42)
+
+
+class ProbeView(BaseModel):
+    status: Literal["ready", "missing_tool", "unavailable", "unbound"]
+
+
+def mount_jira_admin(
+    router: APIRouter,
+    server: OctopServer,
+    identity: WorkloadIdentity | None,
+    agent_enabled: Callable[[str], bool],
+) -> None:
+    settings_router = APIRouter(prefix="/api/admin/jira", tags=["admin"])
+
+    def repos() -> RepoBundle:
+        if server.services is None:
+            raise HTTPException(503, "Control plane is unavailable")
+        return server.services.repos
+
+    def workload_identity() -> WorkloadIdentity:
+        if identity is None:
+            raise HTTPException(409, "Configure the workload identity issuer first")
+        return identity
+
+    def record(user: User, action: str, target: str | None = None) -> None:
+        repos().audit_repo.user_event(user.username, action, target=target)
+
+    @settings_router.get("", summary="Read Jira gateway configuration and expert bindings")
+    def get_config(_: User = Depends(_admin)) -> JiraConfigView:
+        bundle = repos()
+        settings = read_jira_settings(bundle)
+        server_error = False
+        try:
+            server_endpoint, legacy = legacy_jira()
+        except (OSError, ValueError, RecursionError):
+            server_endpoint, legacy = None, {}
+            server_error = True
+        bindings = [
+            BindingView(
+                agent_id=expert,
+                client_id=binding.client_id if binding else None,
+                source="managed",
+                status="removed"
+                if binding is None
+                else ("configured" if binding.endpoint == settings.endpoint else "rebind_required"),
+            )
+            for expert, binding in settings.bindings.items()
+        ]
+        bindings.extend(
+            BindingView(agent_id=expert, client_id=entry[0], source="server", status="configured")
+            for expert, entry in legacy.items()
+            if expert not in settings.bindings
+        )
+        experts = []
+        for agent in bundle.agent_repo.list_all(include_disabled=False):
+            expert = private_expert(bundle, agent.agent_id)
+            if expert is not None and expert.user_id is not None:
+                owner = bundle.user_repo.get(expert.user_id)
+                if owner is not None:
+                    experts.append(
+                        ExpertChoice(
+                            agent_id=expert.agent_id, name=expert.name, owner=owner.username
+                        )
+                    )
+        return JiraConfigView(
+            identity_enabled=identity is not None,
+            endpoint=settings.endpoint,
+            server_endpoint=server_endpoint,
+            server_error=server_error,
+            experts=experts,
+            bindings=sorted(bindings, key=lambda binding: binding.agent_id),
+        )
+
+    @settings_router.put("", status_code=204, summary="Save the managed Modern MCP service address")
+    def put_config(body: EndpointChange, user: User = Depends(_admin)) -> None:
+        try:
+            save_jira_endpoint(repos(), body.endpoint)
+        except JiraConfigConflict as exc:
+            raise HTTPException(409, "Jira settings changed. Reload and retry.") from exc
+        except (ExternalSourceError, ValueError) as exc:
+            raise HTTPException(422, "Enter a complete HTTPS Modern MCP address") from exc
+        record(user, "jira.config.save")
+
+    @settings_router.put(
+        "/bindings/{agent_id}", summary="Register a Jira workload for a private expert"
+    )
+    async def bind(agent_id: str, body: BindingChange, user: User = Depends(_admin)) -> BindingView:
+        issuer = workload_identity()
+        bundle = repos()
+        if private_expert(bundle, agent_id) is None or not agent_enabled(agent_id):
+            raise HTTPException(404, "An enabled private employee expert is required")
+        try:
+            entry = await run_in_threadpool(
+                bind_jira_expert, bundle, issuer, agent_id, user.id, body.expected_client_id
+            )
+        except JiraConfigConflict as exc:
+            raise HTTPException(409, "Jira binding changed. Reload and retry.") from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        record(user, "jira.binding.save", agent_id)
+        if server.app_runtime is not None:
+            await server.app_runtime.agent_registry.reload(agent_id)
+        return BindingView(
+            agent_id=agent_id, client_id=entry.client_id, source="managed", status="configured"
+        )
+
+    @settings_router.delete(
+        "/bindings/{agent_id}", status_code=204, summary="Remove a managed Jira expert binding"
+    )
+    def unbind(
+        agent_id: str, client_id: str = Query(max_length=42), user: User = Depends(_admin)
+    ) -> None:
+        try:
+            remove_jira_binding(repos(), workload_identity(), agent_id, client_id)
+        except JiraConfigConflict as exc:
+            raise HTTPException(409, "Jira binding changed. Reload and retry.") from exc
+        record(user, "jira.binding.remove", agent_id)
+
+    @settings_router.post(
+        "/bindings/{agent_id}/test", summary="Test Jira tool discovery as the bound expert"
+    )
+    async def test_binding(agent_id: str, user: User = Depends(_admin)) -> ProbeView:
+        workload_identity()
+        bundle = repos()
+        expert = private_expert(bundle, agent_id)
+        if expert is None or expert.user_id is None:
+            raise HTTPException(404, "An enabled private employee expert is required")
+        status = await probe_jira(bundle, agent_id, expert.user_id)
+        record(user, "jira.binding.test", agent_id)
+        return ProbeView(status=status)
+
+    router.include_router(settings_router)

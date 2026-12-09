@@ -303,3 +303,87 @@ async def test_directory_generation_rotates_after_reactivation_even_within_one_s
     assert (await client.get(revocation, headers=gateway)).status_code == 503
     repo.publish_wecom_directory(provider, start + 4, enabled_member, [])
     assert (await client.get(path, headers=gateway)).json()["generation"] != restored["generation"]
+
+
+async def test_jira_admin_manages_private_bindings_without_reviving_server_keys(
+    identity_client, monkeypatch, tmp_octop_home
+):
+    import json
+
+    from octop.infra.enterprise_assistant.jira_config import jira_profile
+
+    client, admin, agent_id, server = identity_client
+    repos = server.services.repos
+    employee = await server.user_manager.create(
+        username="jira-member", password="TestPass12", role="user"
+    )
+    employee_auth = await auth_header(client, username=employee.username)
+    repos.agent_repo.create(agent_id="other-private-expert", user_id=employee.id, name="Project")
+    jira = "/api/admin/jira"
+    endpoint = "https://mcp.example/mcp/acme/jira/modern"
+    legacy = "octop-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    legacy_file = tmp_octop_home / "legacy-jira.json"
+    legacy_file.write_text(
+        json.dumps(
+            {
+                agent_id: {"client_id": legacy, "key_file": str(tmp_octop_home / "legacy.key")},
+                "other-private-expert": {
+                    "client_id": "octop-cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+                    "key_file": str(tmp_octop_home / "other.key"),
+                },
+            }
+        )
+    )
+    monkeypatch.setenv("OCTOP_JIRA_MCP_ENDPOINT", endpoint)
+    monkeypatch.setenv("OCTOP_JIRA_ENROLLMENTS_FILE", str(legacy_file))
+
+    assert (await client.get(jira, headers=employee_auth)).status_code == 403
+    assert (
+        await client.put(jira, headers=employee_auth, json={"endpoint": endpoint})
+    ).status_code == 403
+    assert (
+        await client.post(f"{jira}/bindings/{agent_id}/test", headers=employee_auth)
+    ).status_code == 403
+    before = (await client.get(jira, headers=admin)).json()
+    assert before["endpoint"] is None
+    assert before["server_endpoint"] == endpoint
+    assert all(row["source"] == "server" for row in before["bindings"])
+    assert "legacy.key" not in json.dumps(before)
+    assert (
+        await client.put(jira, headers=admin, json={"endpoint": "http://invalid/modern"})
+    ).status_code == 422
+    assert (await client.put(jira, headers=admin, json={"endpoint": endpoint})).status_code == 204
+
+    route = f"{jira}/bindings/{agent_id}"
+    entered = await client.put(route, headers=admin, json={})
+    assert entered.status_code == 200, entered.text
+    issued = entered.json()["client_id"]
+    assert issued != legacy and entered.json()["source"] == "managed"
+    assert jira_profile(repos, agent_id, include_key=True).private_key.startswith(b"-----BEGIN")
+    assert jira_profile(repos, "other-private-expert").key_file.endswith("other.key")
+    assert "BEGIN PRIVATE KEY" not in repos.settings_repo.get("enterprise_jira.v1")
+    assert "encrypted_key" not in (await client.get(jira, headers=admin)).text
+
+    updated_endpoint = "https://mcp.example/gateway/mcp/acme/jira-new/modern"
+    assert (
+        await client.put(jira, headers=admin, json={"endpoint": updated_endpoint})
+    ).status_code == 204
+    assert jira_profile(repos, agent_id) is None
+    assert (await client.post(route + "/test", headers=admin)).json() == {"status": "unbound"}
+    assert (await client.put(route, headers=admin, json={})).status_code == 409
+    rebound = await client.put(route, headers=admin, json={"expected_client_id": issued})
+    assert rebound.status_code == 200
+    replacement = rebound.json()["client_id"]
+    assert (await client.get(f"/api/identity/v1/workloads/{issued}", headers=admin)).json()[
+        "status"
+    ] == "revoked"
+    assert (
+        await client.delete(route, headers=admin, params={"client_id": issued})
+    ).status_code == 409
+    assert (
+        await client.delete(route, headers=admin, params={"client_id": replacement})
+    ).status_code == 204
+    assert jira_profile(repos, agent_id) is None
+    assert (await client.get(f"/api/identity/v1/workloads/{replacement}", headers=admin)).json()[
+        "status"
+    ] == "revoked"

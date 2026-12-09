@@ -181,6 +181,30 @@ class WorkloadIdentity:
                 ),
             )
 
+    def register_managed(
+        self, agent_id: str, audience: str, approved_by: int, now: int, key: rsa.RSAPublicKey
+    ) -> str:
+        if not _https_url(audience) or not 2048 <= key.key_size <= 4096:
+            raise ValueError("Invalid managed workload")
+        client_id = f"octop-{uuid.uuid4()}"
+        with self._transaction() as conn:
+            conn.execute(
+                "INSERT INTO workloads (client_id, agent_id, audience, approved_by, approved_at,"
+                " public_key, activated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    client_id,
+                    agent_id,
+                    audience,
+                    approved_by,
+                    now,
+                    key.public_bytes(
+                        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+                    ),
+                    now,
+                ),
+            )
+        return client_id
+
     def exchange(
         self,
         client_id: str,

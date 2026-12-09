@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
-from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
+from cryptography.fernet import InvalidToken
 from langchain_core.tools import StructuredTool
 from langgraph.config import get_config
 
@@ -16,49 +15,77 @@ from octop.infra.identity.workload_mcp import GatewayUnavailable, authorized_wor
 from octop.infra.knowledge.external.http import validate_endpoint
 from octop.infra.knowledge.external.types import ExternalSourceError
 
+from .jira_config import jira_profile
+
 _TOOL = "get_jira_issue"
 _PROJECT = re.compile(r"[A-Z][A-Z0-9_]{0,31}")
 _ISSUE = re.compile(r"[A-Z][A-Z0-9_]{0,31}-[1-9][0-9]{0,17}")
-_CLIENT = re.compile(r"octop-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
-_MAX_FILE = 65536
+_JIRA_ERRORS = (
+    ExternalSourceError,
+    GatewayUnavailable,
+    InvalidToken,
+    OSError,
+    ValueError,
+    RecursionError,
+)
 
 
-def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    values = dict(pairs)
-    if len(values) != len(pairs):
-        raise ValueError("Duplicate Jira enrollment configuration key")
-    return values
+class JiraAccessDenied(Exception):
+    """The current expert has no usable Jira binding."""
 
 
-def _enrollment(filename: str, agent_id: str) -> tuple[str, str] | None:
-    with Path(filename).open("rb") as stream:
-        raw = stream.read(_MAX_FILE + 1)
-    if len(raw) > _MAX_FILE:
-        raise ValueError("Jira enrollment configuration is too large")
-    entries = json.loads(raw, object_pairs_hook=_unique_object)
-    if not isinstance(entries, dict):
-        raise ValueError("Invalid Jira enrollment configuration")
-    clients, keys = set(), set()
-    selected = None
-    for expert, enrollment in entries.items():
-        if not expert or len(expert) > 128 or not isinstance(enrollment, dict):
-            raise ValueError("Invalid Jira expert enrollment")
-        client_id, key_file = enrollment.get("client_id"), enrollment.get("key_file")
-        if (
-            enrollment.keys() != {"client_id", "key_file"}
-            or not isinstance(client_id, str)
-            or not _CLIENT.fullmatch(client_id)
-            or not isinstance(key_file, str)
-            or not Path(key_file).is_absolute()
-            or client_id in clients
-            or key_file in keys
-        ):
-            raise ValueError("Invalid or shared Jira expert enrollment")
-        clients.add(client_id)
-        keys.add(key_file)
-        if expert == agent_id:
-            selected = client_id, key_file
-    return selected
+async def jira_rpc(
+    repos: RepoBundle,
+    agent_id: str,
+    employee_id: int,
+    method: str,
+    name: str | None,
+    params: dict[str, Any],
+) -> dict[str, Any]:
+    profile = jira_profile(repos, agent_id, include_key=True)
+    if profile is None:
+        raise JiraAccessDenied()
+    issuer = validate_endpoint(os.getenv("OCTOP_WORKLOAD_ISSUER", ""))
+    endpoint = validate_endpoint(profile.endpoint)
+    if not issuer.endswith("/identity") or not endpoint.endswith("/modern"):
+        raise ValueError("Invalid Jira Modern MCP configuration")
+    async with authorized_workload(
+        issuer,
+        profile.client_id,
+        profile.key_file,
+        os.getenv("OCTOP_JIRA_MCP_CA_FILE"),
+        employee_id,
+        agent_id=agent_id,
+        resource=endpoint,
+        private_key=profile.private_key,
+    ) as (client, access):
+        return await modern_rpc(client, endpoint, access, method, name, params)
+
+
+async def probe_jira(
+    repos: RepoBundle, agent_id: str, employee_id: int
+) -> Literal["ready", "missing_tool", "unavailable", "unbound"]:
+    params: dict[str, Any] = {}
+    seen: set[str] = set()
+    try:
+        while True:
+            reply = await jira_rpc(repos, agent_id, employee_id, "tools/list", None, params)
+            data = reply.get("result")
+            if not isinstance(data, dict) or not isinstance(tools := data.get("tools"), list):
+                return "unavailable"
+            if any(isinstance(tool, dict) and tool.get("name") == _TOOL for tool in tools):
+                return "ready"
+            cursor = data.get("nextCursor")
+            if cursor is None:
+                return "missing_tool"
+            if not isinstance(cursor, str) or cursor in seen or len(seen) >= 20:
+                return "unavailable"
+            seen.add(cursor)
+            params["cursor"] = cursor
+    except JiraAccessDenied:
+        return "unbound"
+    except _JIRA_ERRORS:
+        return "unavailable"
 
 
 def _issue_data(reply: dict[str, Any], project: str, issue: str) -> dict[str, Any]:
@@ -88,13 +115,10 @@ def _issue_data(reply: dict[str, Any], project: str, issue: str) -> dict[str, An
 
 
 def build_jira_tool(repos: RepoBundle, agent_id: str) -> StructuredTool | None:
-    enrollment_file = os.getenv("OCTOP_JIRA_ENROLLMENTS_FILE")
-    if not os.getenv("OCTOP_JIRA_MCP_ENDPOINT") or not enrollment_file:
-        return None
     try:
-        if _enrollment(enrollment_file, agent_id) is None:
+        if jira_profile(repos, agent_id) is None:
             return None
-    except (OSError, ValueError, RecursionError):
+    except _JIRA_ERRORS:
         return None
 
     async def get_jira_issue(asset_id: str, issue_key: str) -> dict[str, Any]:
@@ -125,36 +149,18 @@ def build_jira_tool(repos: RepoBundle, agent_id: str) -> StructuredTool | None:
             return {"error": "JIRA_ISSUE_UNAVAILABLE"}
 
         try:
-            enrollment = _enrollment(os.getenv("OCTOP_JIRA_ENROLLMENTS_FILE", ""), agent_id)
-            if enrollment is None:
-                return {"error": "JIRA_ACCESS_DENIED"}
-            issuer = validate_endpoint(os.getenv("OCTOP_WORKLOAD_ISSUER", ""))
-            endpoint = validate_endpoint(os.getenv("OCTOP_JIRA_MCP_ENDPOINT", ""))
-            if not issuer.endswith("/identity") or not endpoint.endswith("/modern"):
-                raise ValueError("Invalid Jira Modern MCP configuration")
-            client_id, signing_key_file = enrollment
-            async with authorized_workload(
-                issuer,
-                client_id,
-                signing_key_file,
-                os.getenv("OCTOP_JIRA_MCP_CA_FILE"),
+            reply = await jira_rpc(
+                repos,
+                agent_id,
                 employee_id,
-                agent_id=agent_id,
-                resource=endpoint,
-            ) as (client, access):
-                reply = await modern_rpc(
-                    client,
-                    endpoint,
-                    access,
-                    "tools/call",
-                    _TOOL,
-                    {
-                        "name": _TOOL,
-                        "arguments": {"asset_id": asset_id, "issue_key": issue_key},
-                    },
-                )
+                "tools/call",
+                _TOOL,
+                {"name": _TOOL, "arguments": {"asset_id": asset_id, "issue_key": issue_key}},
+            )
             return _issue_data(reply, asset_id, issue_key)
-        except (ExternalSourceError, GatewayUnavailable, OSError, ValueError, RecursionError):
+        except JiraAccessDenied:
+            return {"error": "JIRA_ACCESS_DENIED"}
+        except _JIRA_ERRORS:
             return {"error": "JIRA_GATEWAY_UNAVAILABLE"}
 
     return StructuredTool.from_function(coroutine=get_jira_issue)

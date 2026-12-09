@@ -64,6 +64,7 @@ export const USERS_TAB_PERMISSIONS = {
   oidc: "sso",
   ldap: "sso",
   workloads: "admin",
+  jira: "admin",
 } as const;
 
 export const ADVANCED_TAB_PERMISSIONS = {

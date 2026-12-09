@@ -29,6 +29,7 @@ async def test_jira_tool_uses_bound_identity_and_filters_result(tmp_path, monkey
         SimpleNamespace(
             agent_repo=SimpleNamespace(get=lambda _: SimpleNamespace(user_id=19, enabled=True)),
             user_repo=SimpleNamespace(get=lambda _: SimpleNamespace(disabled=False)),
+            settings_repo=SimpleNamespace(get=lambda _: None),
         ),
     )
     assert jira.build_jira_tool(repos, "other") is None
@@ -45,7 +46,9 @@ async def test_jira_tool_uses_bound_identity_and_filters_result(tmp_path, monkey
     }
 
     @asynccontextmanager
-    async def authorized(issuer, client_id, key_file, ca_file, user, *, agent_id, resource):
+    async def authorized(
+        issuer, client_id, key_file, ca_file, user, *, agent_id, resource, private_key=None
+    ):
         assert (issuer, client_id, key_file, ca_file, user, agent_id, resource) == (
             ISSUER,
             CLIENT,
