@@ -387,3 +387,99 @@ async def test_jira_admin_manages_private_bindings_without_reviving_server_keys(
     assert (await client.get(f"/api/identity/v1/workloads/{replacement}", headers=admin)).json()[
         "status"
     ] == "revoked"
+
+
+async def test_jira_issue_admin_probe_checks_employee_scope_without_returning_issue(
+    identity_client, monkeypatch
+):
+    from contextlib import asynccontextmanager
+
+    from octop.infra.enterprise_assistant import jira
+
+    client, admin, agent_id, server = identity_client
+    endpoint = "https://mcp.example/mcp/acme/jira/modern"
+    base = "/api/admin/jira"
+    route = f"{base}/bindings/{agent_id}"
+    assert (await client.put(base, headers=admin, json={"endpoint": endpoint})).status_code == 204
+    bound = await client.put(route, headers=admin, json={})
+    assert bound.status_code == 200
+    client_id = bound.json()["client_id"]
+    bundle = server.services.repos
+    owner_id = bundle.agent_repo.get(agent_id).user_id
+    expected_agent_id = agent_id
+    observed = []
+
+    @asynccontextmanager
+    async def authorized(issuer, bound_id, key_file, ca, user, *, agent_id, resource, private_key):
+        assert (issuer, bound_id, key_file, user, resource) == (
+            ISSUER,
+            client_id,
+            "",
+            owner_id,
+            endpoint,
+        )
+        assert agent_id == expected_agent_id
+        assert private_key.startswith(b"-----BEGIN")
+        yield object(), "fixture-token"
+
+    replies = iter(
+        [
+            {
+                "isError": False,
+                "structuredContent": {
+                    "asset_id": "PLAT",
+                    "issue_key": "PLAT-42",
+                    "summary": "Internal title",
+                    "status": "Open",
+                    "issue_type": "Task",
+                },
+            },
+            {"isError": True, "structuredContent": {"code": "ASSET_UNAVAILABLE"}},
+            {"isError": True, "structuredContent": {"code": "UPSTREAM_UNAVAILABLE"}},
+        ]
+    )
+
+    async def invoke(_, address, access, method, name, params):
+        assert (address, access, method, name) == (
+            endpoint,
+            "fixture-token",
+            "tools/call",
+            "get_jira_issue",
+        )
+        observed.append(params["arguments"])
+        return {"result": next(replies)}
+
+    monkeypatch.setattr(jira, "authorized_workload", authorized)
+    monkeypatch.setattr(jira, "modern_rpc", invoke)
+    payload = {"project_key": "PLAT", "issue_key": "PLAT-42", "expected_client_id": client_id}
+    probe_url = route + "/test-issue"
+    employee = await server.user_manager.create(
+        username="jira-probe-member", password="TestPass12", role="user"
+    )
+    employee_auth = await auth_header(client, username=employee.username)
+    assert (await client.post(probe_url, headers=employee_auth, json=payload)).status_code == 403
+    assert (
+        await client.post(probe_url, headers=admin, json={**payload, "issue_key": "FIN-42"})
+    ).status_code == 422
+    assert (
+        await client.post(
+            probe_url, headers=admin, json={**payload, "expected_client_id": "stale-client"}
+        )
+    ).status_code == 409
+    assert not observed
+    for status in ("verified", "issue_unavailable", "unavailable"):
+        outcome = await client.post(probe_url, headers=admin, json=payload)
+        assert outcome.status_code == 200
+        assert outcome.json() == {"status": status}
+    assert observed == [{"asset_id": "PLAT", "issue_key": "PLAT-42"}] * 3
+    activity = bundle.audit_repo.for_target(agent_id, ("jira.binding.test_issue",), limit=10)
+    assert len(activity) == 3
+    assert all(
+        "PLAT-42" not in row.payload and "Internal title" not in row.payload for row in activity
+    )
+    assert (
+        await client.delete(route, headers=admin, params={"client_id": client_id})
+    ).status_code == 204
+    assert (await client.post(probe_url, headers=admin, json=payload)).json() == {
+        "status": "unbound"
+    }

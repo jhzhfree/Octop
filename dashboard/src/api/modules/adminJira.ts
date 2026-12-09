@@ -9,6 +9,12 @@ export type JiraBinding = {
 };
 export type JiraProbe = "ready" | "missing_tool" | "unavailable" | "unbound";
 
+export type JiraIssueProbe =
+  | "verified"
+  | "issue_unavailable"
+  | "unavailable"
+  | "unbound";
+
 export interface JiraAdminConfig {
   identity_enabled: boolean;
   endpoint: string | null;
@@ -36,6 +42,18 @@ export const adminJiraApi = {
       bindingPath(agentId) + "?client_id=" + encodeURIComponent(clientId),
       { method: "DELETE" },
     ),
+  testIssue: (
+    agentId: string,
+    values: {
+      project_key: string;
+      issue_key: string;
+      expected_client_id: string;
+    },
+  ) =>
+    request<{ status: JiraIssueProbe }>(bindingPath(agentId) + "/test-issue", {
+      method: "POST",
+      body: JSON.stringify(values),
+    }),
   test: (agentId: string) =>
     request<{ status: JiraProbe }>(bindingPath(agentId) + "/test", {
       method: "POST",

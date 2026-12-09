@@ -5624,6 +5624,19 @@
     "confirmRebind": "重新绑定会生成新的客户端 ID 并吊销原登记。继续？",
     "confirmRemove": "解除此专家的 Jira 绑定？",
     "error": "无法完成 Jira 配置请求。",
+    "issueProbe": {
+      "open": "验证工单查询",
+      "title": "验证工单查询 · {{expert}}",
+      "project": "项目键",
+      "issue": "工单编号",
+      "invalidProject": "输入有效的 Jira 项目键。",
+      "invalidIssue": "输入此项目下的 Jira 工单编号。",
+      "run": "运行查询测试",
+      "verified": "该专家可以查询此工单。",
+      "issue_unavailable": "当前专家无法查询此工单。请核对项目授权、工具权限和工单编号。",
+      "unavailable": "查询测试失败。请检查网关连接和 Jira 服务状态。",
+      "unbound": "此专家的绑定已失效。请核对配置。"
+    },
     "probe": {
       "ready": "{{expert}} 已连接，能够发现 Jira 查询工具。",
       "missing_tool": "{{expert}} 已连接，但查不到 Jira 查询工具。请核对发布和发现授权。",

@@ -15,7 +15,7 @@ from octop.infra.identity.workload_mcp import GatewayUnavailable, authorized_wor
 from octop.infra.knowledge.external.http import validate_endpoint
 from octop.infra.knowledge.external.types import ExternalSourceError
 
-from .jira_config import jira_profile
+from .jira_config import JiraConfigConflict, jira_profile
 
 _TOOL = "get_jira_issue"
 _PROJECT = re.compile(r"[A-Z][A-Z0-9_]{0,31}")
@@ -41,10 +41,14 @@ async def jira_rpc(
     method: str,
     name: str | None,
     params: dict[str, Any],
+    *,
+    expected_client_id: str | None = None,
 ) -> dict[str, Any]:
     profile = jira_profile(repos, agent_id, include_key=True)
     if profile is None:
         raise JiraAccessDenied()
+    if expected_client_id is not None and profile.client_id != expected_client_id:
+        raise JiraConfigConflict()
     issuer = validate_endpoint(os.getenv("OCTOP_WORKLOAD_ISSUER", ""))
     endpoint = validate_endpoint(profile.endpoint)
     if not issuer.endswith("/identity") or not endpoint.endswith("/modern"):
@@ -114,6 +118,49 @@ def _issue_data(reply: dict[str, Any], project: str, issue: str) -> dict[str, An
     return fields
 
 
+def valid_jira_issue(project: str, issue: str) -> bool:
+    return bool(
+        _PROJECT.fullmatch(project)
+        and _ISSUE.fullmatch(issue)
+        and issue.rsplit("-", 1)[0] == project
+    )
+
+
+async def _read_jira_issue(
+    repos: RepoBundle,
+    agent_id: str,
+    employee_id: int,
+    project: str,
+    issue: str,
+    *,
+    expected_client_id: str | None = None,
+) -> dict[str, Any]:
+    reply = await jira_rpc(
+        repos,
+        agent_id,
+        employee_id,
+        "tools/call",
+        _TOOL,
+        {"name": _TOOL, "arguments": {"asset_id": project, "issue_key": issue}},
+        expected_client_id=expected_client_id,
+    )
+    return _issue_data(reply, project, issue)
+
+
+async def probe_jira_issue(
+    repos: RepoBundle, agent_id: str, employee_id: int, project: str, issue: str, client_id: str
+) -> Literal["verified", "issue_unavailable", "unavailable", "unbound"]:
+    try:
+        result = await _read_jira_issue(
+            repos, agent_id, employee_id, project, issue, expected_client_id=client_id
+        )
+        return "issue_unavailable" if "error" in result else "verified"
+    except JiraAccessDenied:
+        return "unbound"
+    except _JIRA_ERRORS:
+        return "unavailable"
+
+
 def build_jira_tool(repos: RepoBundle, agent_id: str) -> StructuredTool | None:
     try:
         if jira_profile(repos, agent_id) is None:
@@ -141,23 +188,11 @@ def build_jira_tool(repos: RepoBundle, agent_id: str) -> StructuredTool | None:
             or owner.disabled
         ):
             return {"error": "JIRA_ACCESS_DENIED"}
-        if (
-            not _PROJECT.fullmatch(asset_id)
-            or not _ISSUE.fullmatch(issue_key)
-            or issue_key.rsplit("-", 1)[0] != asset_id
-        ):
+        if not valid_jira_issue(asset_id, issue_key):
             return {"error": "JIRA_ISSUE_UNAVAILABLE"}
 
         try:
-            reply = await jira_rpc(
-                repos,
-                agent_id,
-                employee_id,
-                "tools/call",
-                _TOOL,
-                {"name": _TOOL, "arguments": {"asset_id": asset_id, "issue_key": issue_key}},
-            )
-            return _issue_data(reply, asset_id, issue_key)
+            return await _read_jira_issue(repos, agent_id, employee_id, asset_id, issue_key)
         except JiraAccessDenied:
             return {"error": "JIRA_ACCESS_DENIED"}
         except _JIRA_ERRORS:

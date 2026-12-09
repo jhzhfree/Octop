@@ -21,6 +21,7 @@ import {
 } from "../../../api/modules/adminJira";
 import { captureAuthSession, isCurrentAuthSession } from "../../../api/request";
 import { apiErrorMessage } from "../../../utils/apiError";
+import JiraIssueProbeModal from "./JiraIssueProbeModal";
 
 export default function JiraPanel() {
   const { t } = useTranslation();
@@ -31,6 +32,10 @@ export default function JiraPanel() {
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState<unknown>();
+  const [issueProbe, setIssueProbe] = useState<{
+    agentId: string;
+    clientId: string;
+  }>();
   const [probe, setProbe] = useState<{
     agentId: string;
     status: JiraProbe;
@@ -254,6 +259,24 @@ export default function JiraPanel() {
                   >
                     {t("adminJira.test")}
                   </Button>
+                  <Button
+                    disabled={
+                      busyOrLoading ||
+                      !data?.identity_enabled ||
+                      !labels.has(row.agent_id) ||
+                      row.status !== "configured" ||
+                      !row.client_id
+                    }
+                    onClick={() =>
+                      row.client_id &&
+                      setIssueProbe({
+                        agentId: row.agent_id,
+                        clientId: row.client_id,
+                      })
+                    }
+                  >
+                    {t("adminJira.issueProbe.open")}
+                  </Button>
                   {row.source === "managed" && row.client_id && (
                     <>
                       <Popconfirm
@@ -306,6 +329,14 @@ export default function JiraPanel() {
           ]}
         />
       </Card>
+      {issueProbe && (
+        <JiraIssueProbeModal
+          agentId={issueProbe.agentId}
+          clientId={issueProbe.clientId}
+          expert={labels.get(issueProbe.agentId) ?? issueProbe.agentId}
+          onClose={() => setIssueProbe(undefined)}
+        />
+      )}
     </Space>
   );
 }

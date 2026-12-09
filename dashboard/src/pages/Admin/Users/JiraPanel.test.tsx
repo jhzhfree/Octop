@@ -2,14 +2,15 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { JiraAdminConfig } from "../../../api/modules/adminJira";
 
-const { config, save, bind, test } = vi.hoisted(() => ({
+const { config, save, bind, test, testIssue } = vi.hoisted(() => ({
   config: vi.fn(),
   save: vi.fn(),
   bind: vi.fn(),
   test: vi.fn(),
+  testIssue: vi.fn(),
 }));
 vi.mock("../../../api/modules/adminJira", () => ({
-  adminJiraApi: { config, save, bind, test },
+  adminJiraApi: { config, save, bind, test, testIssue },
 }));
 vi.mock("../../../api/request", () => ({
   captureAuthSession: () => ({ token: "admin", generation: 1 }),
@@ -64,4 +65,29 @@ it("saves a gateway, binds a private expert, and tests the bound identity", asyn
   fireEvent.click(screen.getByRole("button", { name: "adminJira.test" }));
   expect(await screen.findByText("adminJira.probe.ready")).toBeVisible();
   expect(test).toHaveBeenCalledWith("expert-1");
+
+  testIssue.mockResolvedValue({ status: "verified" });
+  fireEvent.click(
+    screen.getByRole("button", { name: "adminJira.issueProbe.open" }),
+  );
+  const project = await screen.findByLabelText("adminJira.issueProbe.project");
+  const issue = screen.getByLabelText("adminJira.issueProbe.issue");
+  const run = screen.getByRole("button", { name: "adminJira.issueProbe.run" });
+  fireEvent.change(project, { target: { value: "plat" } });
+  fireEvent.change(issue, { target: { value: "fin-42" } });
+  fireEvent.click(run);
+  expect(
+    await screen.findByText("adminJira.issueProbe.invalidIssue"),
+  ).toBeVisible();
+  expect(testIssue).not.toHaveBeenCalled();
+  fireEvent.change(issue, { target: { value: "plat-42" } });
+  fireEvent.click(run);
+  expect(
+    await screen.findByText("adminJira.issueProbe.verified"),
+  ).toBeVisible();
+  expect(testIssue).toHaveBeenCalledWith("expert-1", {
+    project_key: "PLAT",
+    issue_key: "PLAT-42",
+    expected_client_id: "octop-managed",
+  });
 });

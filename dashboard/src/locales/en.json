@@ -5624,6 +5624,19 @@
     "confirmRebind": "Rebinding creates a new client ID and revokes the previous enrollment. Continue?",
     "confirmRemove": "Remove this expert's Jira binding?",
     "error": "Could not complete the Jira configuration request.",
+    "issueProbe": {
+      "open": "Verify issue access",
+      "title": "Verify issue access · {{expert}}",
+      "project": "Project key",
+      "issue": "Issue key",
+      "invalidProject": "Enter a valid Jira project key.",
+      "invalidIssue": "Enter a Jira issue key from this project.",
+      "run": "Run issue test",
+      "verified": "This expert can read the issue.",
+      "issue_unavailable": "The issue is unavailable to this expert. Check project access, tool permissions, and the issue key.",
+      "unavailable": "The issue test failed. Check the gateway connection and Jira service.",
+      "unbound": "This expert's binding is no longer usable. Review the configuration."
+    },
     "probe": {
       "ready": "{{expert}} connected and can discover the Jira tool.",
       "missing_tool": "{{expert}} connected, but the Jira tool is missing. Check publication and discovery permissions.",
