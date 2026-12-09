@@ -5616,6 +5616,7 @@
     "source_managed": "后台配置",
     "source_server": "服务器配置",
     "rebindRequired": "地址已变更，需重新绑定",
+    "bindingRemoved": "已解除绑定",
     "clientId": "客户端 ID",
     "actions": "操作",
     "test": "测试连接",
@@ -5655,6 +5656,29 @@
       "project_unavailable": "当前专家无法列出该项目的工单。请核对项目键、列表工具调用权限和项目授权。",
       "unavailable": "项目测试失败。请检查网关连接和 Jira 服务状态。",
       "unbound": "此专家的绑定已失效。请核对配置。"
+    },
+    "history": {
+      "open": "验收记录",
+      "title": "Jira 验收记录 · {{expert}}",
+      "empty": "此专家暂无 Jira 验收记录。",
+      "more": "加载更早的记录",
+      "retry": "重新加载",
+      "kind": {
+        "connection": "连接测试",
+        "issue": "单工单验收",
+        "project": "项目列表验收"
+      },
+      "status": {
+        "ready": "已连接",
+        "missing_tool": "工具不可用",
+        "verified": "验证通过",
+        "empty": "验证通过 · 空列表",
+        "issue_unavailable": "工单不可用",
+        "project_unavailable": "项目列表不可用",
+        "unavailable": "测试失败",
+        "unbound": "绑定不可用",
+        "unknown": "此记录未保留结果"
+      }
     },
     "probe": {
       "ready": "{{expert}} 已连接，能够发现 Jira 查询工具。",

@@ -5616,6 +5616,7 @@
     "source_managed": "Admin console",
     "source_server": "Server configuration",
     "rebindRequired": "URL changed. Rebind the expert.",
+    "bindingRemoved": "Binding removed",
     "clientId": "Client ID",
     "actions": "Actions",
     "test": "Test connection",
@@ -5655,6 +5656,29 @@
       "project_unavailable": "The project list is unavailable to this expert. Check the project key and the list tool's invocation and project permissions.",
       "unavailable": "The project test failed. Check the gateway connection and Jira service.",
       "unbound": "This expert's binding is no longer usable. Review the configuration."
+    },
+    "history": {
+      "open": "Test history",
+      "title": "Jira test history · {{expert}}",
+      "empty": "No Jira tests have been recorded for this expert.",
+      "more": "Load older tests",
+      "retry": "Retry loading",
+      "kind": {
+        "connection": "Connection test",
+        "issue": "Issue test",
+        "project": "Project listing test"
+      },
+      "status": {
+        "ready": "Connected",
+        "missing_tool": "Tool unavailable",
+        "verified": "Verified",
+        "empty": "Verified · Empty list",
+        "issue_unavailable": "Issue unavailable",
+        "project_unavailable": "Project list unavailable",
+        "unavailable": "Test failed",
+        "unbound": "Binding unavailable",
+        "unknown": "Result unavailable in this record"
+      }
     },
     "probe": {
       "ready": "{{expert}} connected and can discover the Jira tool.",

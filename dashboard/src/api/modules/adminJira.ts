@@ -22,18 +22,34 @@ export type JiraProjectProbe =
   | "unavailable"
   | "unbound";
 
-export type JiraProbeResult<
-  Status extends JiraProbe | JiraIssueProbe | JiraProjectProbe,
-> = {
+type JiraProbeStatus = JiraProbe | JiraIssueProbe | JiraProjectProbe;
+type JiraDiagnostic =
+  | "configuration_error"
+  | "identity_rejected"
+  | "identity_unavailable"
+  | "gateway_denied"
+  | "gateway_unavailable"
+  | "jira_upstream_unavailable";
+
+export type JiraProbeResult<Status extends JiraProbeStatus> = {
   status: Status;
-  diagnostic?:
-    | "configuration_error"
-    | "identity_rejected"
-    | "identity_unavailable"
-    | "gateway_denied"
-    | "gateway_unavailable"
-    | "jira_upstream_unavailable";
+  diagnostic?: JiraDiagnostic;
   gateway_request_id?: string;
+};
+
+type JiraProbeHistoryEntry = {
+  id: string;
+  created_at: number;
+  actor: string | null;
+  kind: "connection" | "issue" | "project";
+  status: JiraProbeStatus | "unknown";
+  diagnostic: JiraDiagnostic | null;
+  gateway_request_id: string | null;
+};
+
+export type JiraProbeHistory = {
+  items: JiraProbeHistoryEntry[];
+  next_before: string | null;
 };
 
 export interface JiraAdminConfig {
@@ -84,5 +100,12 @@ export const adminJiraApi = {
         "/test?expected_client_id=" +
         encodeURIComponent(clientId),
       { method: "POST" },
+    ),
+  history: (agentId: string, before?: string, signal?: AbortSignal) =>
+    request<JiraProbeHistory>(
+      bindingPath(agentId) +
+        "/test-history" +
+        (before ? "?before=" + encodeURIComponent(before) : ""),
+      { signal },
     ),
 };

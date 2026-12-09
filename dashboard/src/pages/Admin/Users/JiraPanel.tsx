@@ -24,6 +24,7 @@ import { captureAuthSession, isCurrentAuthSession } from "../../../api/request";
 import { apiErrorMessage } from "../../../utils/apiError";
 import JiraAccessProbeModal from "./JiraAccessProbeModal";
 import JiraProbeAlert from "./JiraProbeAlert";
+import JiraProbeHistoryModal from "./JiraProbeHistoryModal";
 
 export default function JiraPanel() {
   const { t } = useTranslation();
@@ -34,6 +35,7 @@ export default function JiraPanel() {
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState<unknown>();
+  const [historyAgentId, setHistoryAgentId] = useState<string>();
   const [accessProbe, setAccessProbe] = useState<{
     agentId: string;
     clientId: string;
@@ -68,8 +70,7 @@ export default function JiraPanel() {
     form.setFieldsValue({ endpoint: endpoint ?? "" });
   }, [endpoint, form]);
 
-  const bindings =
-    data?.bindings.filter((row) => row.status !== "removed") ?? [];
+  const bindings = data?.bindings ?? [];
   const labels = new Map(
     data?.experts.map((expert) => [
       expert.agent_id,
@@ -173,7 +174,8 @@ export default function JiraPanel() {
                   !bindings.some(
                     (binding) =>
                       binding.agent_id === expert.agent_id &&
-                      binding.source === "managed",
+                      binding.source === "managed" &&
+                      binding.status !== "removed",
                   ),
               )
               .map((expert) => ({
@@ -229,6 +231,8 @@ export default function JiraPanel() {
                   {t(`adminJira.source_${row.source}`)}
                   {row.status === "rebind_required" &&
                     " · " + t("adminJira.rebindRequired")}
+                  {row.status === "removed" &&
+                    " · " + t("adminJira.bindingRemoved")}
                 </Tag>
               ),
             },
@@ -243,30 +247,19 @@ export default function JiraPanel() {
             },
             {
               title: t("adminJira.actions"),
-              render: (_, row) => (
-                <Space>
+              render: (_, row) => {
+                const history = (
                   <Button
-                    disabled={
-                      busyOrLoading ||
-                      !data?.identity_enabled ||
-                      !labels.has(row.agent_id) ||
-                      row.status !== "configured" ||
-                      !row.client_id
-                    }
-                    loading={busy === "test:" + row.agent_id}
-                    onClick={() => {
-                      const clientId = row.client_id;
-                      if (clientId)
-                        void action("test:" + row.agent_id, () =>
-                          adminJiraApi.test(row.agent_id, clientId),
-                        );
-                    }}
+                    type="link"
+                    onClick={() => setHistoryAgentId(row.agent_id)}
                   >
-                    {t("adminJira.test")}
+                    {t("adminJira.history.open")}
                   </Button>
-                  {(["issue", "project"] as const).map((kind) => (
+                );
+                if (row.status === "removed") return history;
+                return (
+                  <Space>
                     <Button
-                      key={kind}
                       disabled={
                         busyOrLoading ||
                         !data?.identity_enabled ||
@@ -274,66 +267,89 @@ export default function JiraPanel() {
                         row.status !== "configured" ||
                         !row.client_id
                       }
-                      onClick={() =>
-                        row.client_id &&
-                        setAccessProbe({
-                          agentId: row.agent_id,
-                          clientId: row.client_id,
-                          kind,
-                        })
-                      }
+                      loading={busy === "test:" + row.agent_id}
+                      onClick={() => {
+                        const clientId = row.client_id;
+                        if (clientId)
+                          void action("test:" + row.agent_id, () =>
+                            adminJiraApi.test(row.agent_id, clientId),
+                          );
+                      }}
                     >
-                      {t(`adminJira.${kind}Probe.open`)}
+                      {t("adminJira.test")}
                     </Button>
-                  ))}
-                  {row.source === "managed" && row.client_id && (
-                    <>
-                      <Popconfirm
-                        title={t("adminJira.confirmRebind")}
+                    {(["issue", "project"] as const).map((kind) => (
+                      <Button
+                        key={kind}
                         disabled={
                           busyOrLoading ||
                           !data?.identity_enabled ||
-                          !labels.has(row.agent_id)
+                          !labels.has(row.agent_id) ||
+                          row.status !== "configured" ||
+                          !row.client_id
                         }
-                        onConfirm={() =>
-                          action("rebind", () =>
-                            adminJiraApi.bind(row.agent_id, row.client_id),
-                          )
+                        onClick={() =>
+                          row.client_id &&
+                          setAccessProbe({
+                            agentId: row.agent_id,
+                            clientId: row.client_id,
+                            kind,
+                          })
                         }
                       >
-                        <Button
+                        {t(`adminJira.${kind}Probe.open`)}
+                      </Button>
+                    ))}
+                    {row.source === "managed" && row.client_id && (
+                      <>
+                        <Popconfirm
+                          title={t("adminJira.confirmRebind")}
                           disabled={
                             busyOrLoading ||
                             !data?.identity_enabled ||
                             !labels.has(row.agent_id)
                           }
+                          onConfirm={() =>
+                            action("rebind", () =>
+                              adminJiraApi.bind(row.agent_id, row.client_id),
+                            )
+                          }
                         >
-                          {t("adminJira.rebind")}
-                        </Button>
-                      </Popconfirm>
-                      <Popconfirm
-                        title={t("adminJira.confirmRemove")}
-                        disabled={busyOrLoading || !data?.identity_enabled}
-                        onConfirm={() =>
-                          action("remove", () =>
-                            adminJiraApi.remove(
-                              row.agent_id,
-                              row.client_id ?? "",
-                            ),
-                          )
-                        }
-                      >
-                        <Button
-                          danger
+                          <Button
+                            disabled={
+                              busyOrLoading ||
+                              !data?.identity_enabled ||
+                              !labels.has(row.agent_id)
+                            }
+                          >
+                            {t("adminJira.rebind")}
+                          </Button>
+                        </Popconfirm>
+                        <Popconfirm
+                          title={t("adminJira.confirmRemove")}
                           disabled={busyOrLoading || !data?.identity_enabled}
+                          onConfirm={() =>
+                            action("remove", () =>
+                              adminJiraApi.remove(
+                                row.agent_id,
+                                row.client_id ?? "",
+                              ),
+                            )
+                          }
                         >
-                          {t("adminJira.remove")}
-                        </Button>
-                      </Popconfirm>
-                    </>
-                  )}
-                </Space>
-              ),
+                          <Button
+                            danger
+                            disabled={busyOrLoading || !data?.identity_enabled}
+                          >
+                            {t("adminJira.remove")}
+                          </Button>
+                        </Popconfirm>
+                      </>
+                    )}
+                    {history}
+                  </Space>
+                );
+              },
             },
           ]}
         />
@@ -345,6 +361,14 @@ export default function JiraPanel() {
           kind={accessProbe.kind}
           expert={labels.get(accessProbe.agentId) ?? accessProbe.agentId}
           onClose={() => setAccessProbe(undefined)}
+        />
+      )}
+      {historyAgentId && (
+        <JiraProbeHistoryModal
+          key={historyAgentId}
+          agentId={historyAgentId}
+          expert={labels.get(historyAgentId) ?? historyAgentId}
+          onClose={() => setHistoryAgentId(undefined)}
         />
       )}
     </Space>

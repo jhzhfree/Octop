@@ -106,16 +106,20 @@ class AuditRepo:
             rows = conn.execute(sql, params).fetchall()
         return map_rows(rows, AuditRow)
 
-    def for_target(self, target: str, actions: tuple[str, ...], *, limit: int) -> list[AuditRow]:
+    def for_target(
+        self, target: str, actions: tuple[str, ...], *, limit: int, before_id: int | None = None
+    ) -> list[AuditRow]:
         """Bounded, deterministic lookup; callers must authorize the target first."""
         if not actions:
             return []
         placeholders = ",".join("?" for _ in actions)
+        boundary = "" if before_id is None else "AND id<? "
+        cursor = () if before_id is None else (before_id,)
         with self._db.connect() as conn:
             rows = conn.execute(
                 "SELECT id,ts,actor,action,target,payload FROM audit_log WHERE target=? "
-                f"AND action IN ({placeholders}) ORDER BY id DESC LIMIT ?",
-                (target, *actions, limit),
+                f"AND action IN ({placeholders}) {boundary}ORDER BY id DESC LIMIT ?",
+                (target, *actions, *cursor, limit),
             ).fetchall()
         return map_rows(rows, AuditRow)
 

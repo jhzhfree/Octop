@@ -31,6 +31,13 @@ from octop.infra.enterprise_assistant.jira_config import (
     remove_jira_binding,
     save_jira_endpoint,
 )
+from octop.infra.enterprise_assistant.jira_history import (
+    CONNECTION_PROBE_ACTION,
+    ISSUE_PROBE_ACTION,
+    PROJECT_PROBE_ACTION,
+    JiraProbeHistory,
+    read_jira_probe_history,
+)
 from octop.infra.identity.workloads import WorkloadIdentity
 from octop.infra.knowledge.external.types import ExternalSourceError
 from octop.infra.server import OctopServer
@@ -217,6 +224,19 @@ def mount_jira_admin(
             raise HTTPException(409, "Jira binding changed. Reload and retry.") from exc
         record(user, "jira.binding.remove", agent_id)
 
+    @settings_router.get(
+        "/bindings/{agent_id}/test-history",
+        summary="Read an expert's Jira acceptance history",
+        description="Lists acceptance metadata for this expert from the Octop audit log, newest first.",
+    )
+    def test_history(
+        agent_id: str,
+        before: int | None = Query(default=None, gt=0, le=2**63 - 1),
+        limit: int = Query(default=20, ge=1, le=50),
+        _: User = Depends(_admin),
+    ) -> JiraProbeHistory:
+        return read_jira_probe_history(repos().audit_repo, agent_id, limit=limit, before_id=before)
+
     @settings_router.post(
         "/bindings/{agent_id}/test",
         summary="Test Jira tool discovery as the bound expert",
@@ -239,7 +259,7 @@ def mount_jira_admin(
         )
         bundle.audit_repo.user_event(
             user.username,
-            "jira.binding.test",
+            CONNECTION_PROBE_ACTION,
             target=agent_id,
             payload=response.model_dump_json(exclude_none=True),
         )
@@ -274,7 +294,7 @@ def mount_jira_admin(
         )
         bundle.audit_repo.user_event(
             user.username,
-            "jira.binding.test_issue",
+            ISSUE_PROBE_ACTION,
             target=agent_id,
             payload=response.model_dump_json(exclude_none=True),
         )
@@ -305,7 +325,7 @@ def mount_jira_admin(
         )
         bundle.audit_repo.user_event(
             user.username,
-            "jira.binding.test_project",
+            PROJECT_PROBE_ACTION,
             target=agent_id,
             payload=response.model_dump_json(exclude_none=True),
         )

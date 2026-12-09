@@ -645,3 +645,98 @@ async def test_jira_project_admin_probe_verifies_list_without_disclosing_issues(
     ).status_code == 204
     assert (await client.post(path, headers=admin, json=payload)).json() == {"status": "unbound"}
     assert len(observed) == len(cases)
+
+
+async def test_jira_probe_history_pages_and_projects_only_acceptance_metadata(identity_client):
+    client, admin, agent_id, server = identity_client
+    base = "/api/admin/jira"
+    route = f"{base}/bindings/{agent_id}"
+    assert (
+        await client.put(
+            base, headers=admin, json={"endpoint": "https://mcp.example/mcp/acme/jira/modern"}
+        )
+    ).status_code == 204
+    bound = await client.put(route, headers=admin, json={})
+    assert bound.status_code == 200
+    client_id = bound.json()["client_id"]
+    audit = server.services.repos.audit_repo
+    request_id = "bd6ab5ac-411c-45ee-a3c9-95fb5f224e89"
+    audit.user_event("older-operator", "jira.binding.test", target=agent_id)
+    audit.user_event(
+        "issue-operator",
+        "jira.binding.test_issue",
+        target=agent_id,
+        payload=json.dumps(
+            {
+                "status": "empty",
+                "diagnostic": "unknown diagnostic",
+                "gateway_request_id": "raw private value",
+            }
+        ),
+    )
+    audit.user_event(
+        "project-operator",
+        "jira.binding.test_project",
+        target=agent_id,
+        payload=json.dumps(
+            {
+                "status": "unavailable",
+                "diagnostic": "jira_upstream_unavailable",
+                "gateway_request_id": request_id,
+                "issues": [{"issue_key": "PLAT-42", "summary": "Internal title"}],
+            }
+        ),
+    )
+    audit.user_event("ignored-operator", "jira.binding.save", target=agent_id)
+    audit.user_event("other-operator", "jira.binding.test_project", target="another-expert")
+
+    path = route + "/test-history"
+    employee = await server.user_manager.create(
+        username="ordinary-history-member", password="TestPass12", role="user"
+    )
+    employee_auth = await auth_header(client, username=employee.username)
+    assert (await client.get(path, headers=employee_auth)).status_code == 403
+    assert (await client.get(path, headers=admin, params={"limit": 51})).status_code == 422
+    assert (await client.get(path, headers=admin, params={"before": 2**63})).status_code == 422
+    first = await client.get(path, headers=admin, params={"limit": 1})
+    assert first.status_code == 200
+    latest = first.json()
+    (entry,) = latest["items"]
+    assert latest["next_before"] == entry["id"]
+    assert isinstance(entry["id"], str) and entry["created_at"] > 0
+    assert entry == {
+        "id": entry["id"],
+        "created_at": entry["created_at"],
+        "actor": "project-operator",
+        "kind": "project",
+        "status": "unavailable",
+        "diagnostic": "jira_upstream_unavailable",
+        "gateway_request_id": request_id,
+    }
+
+    audit.user_event(
+        "new-operator", "jira.binding.test", target=agent_id, payload='{"status":"ready"}'
+    )
+    older = await client.get(
+        path, headers=admin, params={"limit": 2, "before": latest["next_before"]}
+    )
+    notes = older.json()
+    assert notes["next_before"] is None
+    assert [row["actor"] for row in notes["items"]] == ["issue-operator", "older-operator"]
+    assert [row["kind"] for row in notes["items"]] == ["issue", "connection"]
+    assert all(
+        row["status"] == "unknown"
+        and row["diagnostic"] is None
+        and row["gateway_request_id"] is None
+        for row in notes["items"]
+    )
+    assert (
+        await client.delete(route, headers=admin, params={"client_id": client_id})
+    ).status_code == 204
+    history = await client.get(path, headers=admin)
+    assert [row["actor"] for row in history.json()["items"]] == [
+        "new-operator",
+        "project-operator",
+        "issue-operator",
+        "older-operator",
+    ]

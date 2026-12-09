@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, TypeGuard
 
 import httpx
 from cryptography.fernet import InvalidToken
@@ -72,6 +72,10 @@ class JiraAccessDenied(Exception):
     """The current expert has no usable Jira binding."""
 
 
+def valid_gateway_request_id(value: object) -> TypeGuard[str]:
+    return isinstance(value, str) and _REQUEST_ID.fullmatch(value) is not None
+
+
 async def jira_rpc(
     repos: RepoBundle,
     agent_id: str,
@@ -99,8 +103,8 @@ async def jira_rpc(
 
     def capture_request(headers: httpx.Headers) -> None:
         nonlocal request_id
-        value = headers.get("x-request-id", "")
-        if _REQUEST_ID.fullmatch(value):
+        value = headers.get("x-request-id")
+        if valid_gateway_request_id(value):
             request_id = value
 
     async def post(client: httpx.AsyncClient, url: str, **options: Any) -> dict[str, Any]:
