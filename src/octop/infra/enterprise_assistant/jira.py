@@ -42,6 +42,9 @@ _JIRA_ERRORS = (
 
 JiraProbeStatus = Literal["ready", "missing_tool", "unavailable", "unbound"]
 JiraIssueProbeStatus = Literal["verified", "issue_unavailable", "unavailable", "unbound"]
+JiraProjectProbeStatus = Literal[
+    "verified", "empty", "project_unavailable", "unavailable", "unbound"
+]
 JiraDiagnostic = Literal[
     "configuration_error",
     "identity_rejected",
@@ -189,9 +192,13 @@ def _summary(data: dict[str, Any], request_id: str | None) -> dict[str, str]:
     return fields
 
 
+def valid_jira_project(project: str) -> bool:
+    return _PROJECT.fullmatch(project) is not None
+
+
 def valid_jira_issue(project: str, issue: str) -> bool:
     return bool(
-        _PROJECT.fullmatch(project)
+        valid_jira_project(project)
         and _ISSUE.fullmatch(issue)
         and issue.rsplit("-", 1)[0] == project
     )
@@ -224,8 +231,13 @@ async def _read_jira_issue(
 
 
 async def _recent_jira_issues(
-    repos: RepoBundle, agent_id: str, employee_id: int, project: str
-) -> dict[str, Any]:
+    repos: RepoBundle,
+    agent_id: str,
+    employee_id: int,
+    project: str,
+    *,
+    expected_client_id: str | None = None,
+) -> tuple[dict[str, Any], str | None]:
     reply, request_id = await jira_rpc(
         repos,
         agent_id,
@@ -233,10 +245,11 @@ async def _recent_jira_issues(
         "tools/call",
         _LIST_TOOL,
         {"name": _LIST_TOOL, "arguments": {"asset_id": project}},
+        expected_client_id=expected_client_id,
     )
     data = _result_data(reply, request_id)
     if data is None:
-        return {"error": "JIRA_PROJECT_UNAVAILABLE"}
+        return {"error": "JIRA_PROJECT_UNAVAILABLE"}, request_id
     rows, more = data.get("issues"), data.get("has_more")
     if (
         data.get("asset_id") != project
@@ -253,7 +266,7 @@ async def _recent_jira_issues(
             raise JiraCallFailure("gateway_unavailable", request_id)
         seen.add(issue)
         issues.append({"issue_key": issue, **_summary(row, request_id)})
-    return {"asset_id": project, "issues": issues, "has_more": more}
+    return {"asset_id": project, "issues": issues, "has_more": more}, request_id
 
 
 async def probe_jira_issue(
@@ -267,6 +280,25 @@ async def probe_jira_issue(
             "issue_unavailable" if "error" in result else "verified",
             gateway_request_id=request_id,
         )
+    except JiraAccessDenied:
+        return JiraProbeResult("unbound")
+    except JiraCallFailure as exc:
+        return JiraProbeResult("unavailable", exc.diagnostic, exc.request_id)
+
+
+async def probe_jira_project(
+    repos: RepoBundle, agent_id: str, employee_id: int, project: str, client_id: str
+) -> JiraProbeResult[JiraProjectProbeStatus]:
+    try:
+        result, request_id = await _recent_jira_issues(
+            repos, agent_id, employee_id, project, expected_client_id=client_id
+        )
+        status: JiraProjectProbeStatus
+        if "error" in result:
+            status = "project_unavailable"
+        else:
+            status = "verified" if result["issues"] else "empty"
+        return JiraProbeResult(status, gateway_request_id=request_id)
     except JiraAccessDenied:
         return JiraProbeResult("unbound")
     except JiraCallFailure as exc:
@@ -323,10 +355,11 @@ def build_jira_tools(repos: RepoBundle, agent_id: str) -> list[StructuredTool]:
         employee_id = _employee_for_tool(repos, agent_id)
         if employee_id is None:
             return {"error": "JIRA_ACCESS_DENIED"}
-        if not _PROJECT.fullmatch(asset_id):
+        if not valid_jira_project(asset_id):
             return {"error": "JIRA_PROJECT_UNAVAILABLE"}
         try:
-            return await _recent_jira_issues(repos, agent_id, employee_id, asset_id)
+            result, _ = await _recent_jira_issues(repos, agent_id, employee_id, asset_id)
+            return result
         except JiraAccessDenied:
             return {"error": "JIRA_ACCESS_DENIED"}
         except _JIRA_ERRORS:

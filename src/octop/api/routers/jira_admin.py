@@ -15,9 +15,12 @@ from octop.infra.enterprise_assistant.jira import (
     JiraDiagnostic,
     JiraIssueProbeStatus,
     JiraProbeStatus,
+    JiraProjectProbeStatus,
     probe_jira,
     probe_jira_issue,
+    probe_jira_project,
     valid_jira_issue,
+    valid_jira_project,
 )
 from octop.infra.enterprise_assistant.jira_config import (
     JiraConfigConflict,
@@ -77,14 +80,21 @@ class ProbeView(ProbeDetails):
     status: JiraProbeStatus
 
 
-class IssueProbeRequest(BaseModel):
+class ProjectProbeRequest(BaseModel):
     project_key: str = Field(min_length=1, max_length=32)
-    issue_key: str = Field(min_length=1, max_length=51)
     expected_client_id: str = Field(min_length=1, max_length=42)
+
+
+class IssueProbeRequest(ProjectProbeRequest):
+    issue_key: str = Field(min_length=1, max_length=51)
 
 
 class IssueProbeView(ProbeDetails):
     status: JiraIssueProbeStatus
+
+
+class ProjectProbeView(ProbeDetails):
+    status: JiraProjectProbeStatus
 
 
 def mount_jira_admin(
@@ -107,6 +117,14 @@ def mount_jira_admin(
 
     def record(user: User, action: str, target: str | None = None) -> None:
         repos().audit_repo.user_event(user.username, action, target=target)
+
+    def probe_owner(agent_id: str) -> tuple[RepoBundle, int]:
+        workload_identity()
+        bundle = repos()
+        expert = private_expert(bundle, agent_id)
+        if expert is None or expert.user_id is None:
+            raise HTTPException(404, "An enabled private employee expert is required")
+        return bundle, expert.user_id
 
     @settings_router.get("", summary="Read Jira gateway configuration and expert bindings")
     def get_config(_: User = Depends(_admin)) -> JiraConfigView:
@@ -209,13 +227,9 @@ def mount_jira_admin(
         expected_client_id: str | None = Query(default=None, max_length=42),
         user: User = Depends(_admin),
     ) -> ProbeView:
-        workload_identity()
-        bundle = repos()
-        expert = private_expert(bundle, agent_id)
-        if expert is None or expert.user_id is None:
-            raise HTTPException(404, "An enabled private employee expert is required")
+        bundle, owner_id = probe_owner(agent_id)
         try:
-            result = await probe_jira(bundle, agent_id, expert.user_id, expected_client_id)
+            result = await probe_jira(bundle, agent_id, owner_id, expected_client_id)
         except JiraConfigConflict as exc:
             raise HTTPException(409, "Jira binding changed. Reload and retry.") from exc
         response = ProbeView(
@@ -239,18 +253,14 @@ def mount_jira_admin(
     async def test_issue(
         agent_id: str, body: IssueProbeRequest, user: User = Depends(_admin)
     ) -> IssueProbeView:
-        workload_identity()
-        bundle = repos()
-        expert = private_expert(bundle, agent_id)
-        if expert is None or expert.user_id is None:
-            raise HTTPException(404, "An enabled private employee expert is required")
+        bundle, owner_id = probe_owner(agent_id)
         if not valid_jira_issue(body.project_key, body.issue_key):
             raise HTTPException(422, "Use a Jira issue key in the specified project")
         try:
             result = await probe_jira_issue(
                 bundle,
                 agent_id,
-                expert.user_id,
+                owner_id,
                 body.project_key,
                 body.issue_key,
                 body.expected_client_id,
@@ -265,6 +275,37 @@ def mount_jira_admin(
         bundle.audit_repo.user_event(
             user.username,
             "jira.binding.test_issue",
+            target=agent_id,
+            payload=response.model_dump_json(exclude_none=True),
+        )
+        return response
+
+    @settings_router.post(
+        "/bindings/{agent_id}/test-project",
+        summary="Verify Jira issue listing for a project as the bound expert",
+        description="Runs one read-only list request. Returns the result of the check and a gateway request ID when available.",
+        response_model_exclude_none=True,
+    )
+    async def test_project(
+        agent_id: str, body: ProjectProbeRequest, user: User = Depends(_admin)
+    ) -> ProjectProbeView:
+        bundle, owner_id = probe_owner(agent_id)
+        if not valid_jira_project(body.project_key):
+            raise HTTPException(422, "Use a valid Jira project key")
+        try:
+            result = await probe_jira_project(
+                bundle, agent_id, owner_id, body.project_key, body.expected_client_id
+            )
+        except JiraConfigConflict as exc:
+            raise HTTPException(409, "Jira binding changed. Reload and retry.") from exc
+        response = ProjectProbeView(
+            status=result.status,
+            diagnostic=result.diagnostic,
+            gateway_request_id=result.gateway_request_id,
+        )
+        bundle.audit_repo.user_event(
+            user.username,
+            "jira.binding.test_project",
             target=agent_id,
             payload=response.model_dump_json(exclude_none=True),
         )

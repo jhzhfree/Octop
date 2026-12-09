@@ -534,3 +534,114 @@ async def test_jira_issue_admin_probe_checks_employee_scope_without_returning_is
     assert (await client.post(probe_url, headers=admin, json=payload)).json() == {
         "status": "unbound"
     }
+
+
+async def test_jira_project_admin_probe_verifies_list_without_disclosing_issues(
+    identity_client, monkeypatch
+):
+    from contextlib import asynccontextmanager
+
+    from octop.infra.enterprise_assistant import jira
+
+    client, admin, agent_id, server = identity_client
+    endpoint = "https://mcp.example/mcp/acme/jira/modern"
+    base = "/api/admin/jira"
+    route = f"{base}/bindings/{agent_id}"
+    assert (await client.put(base, headers=admin, json={"endpoint": endpoint})).status_code == 204
+    bound = await client.put(route, headers=admin, json={})
+    assert bound.status_code == 200
+    client_id = bound.json()["client_id"]
+    bundle = server.services.repos
+    owner = bundle.agent_repo.get(agent_id).user_id
+    request_id = "bd6ab5ac-411c-45ee-a3c9-95fb5f224e89"
+    observed = []
+    project_payload = {
+        "asset_id": "PLAT",
+        "issues": [
+            {
+                "issue_key": "PLAT-42",
+                "summary": "Internal title",
+                "status": "Open",
+                "issue_type": "Task",
+            }
+        ],
+        "has_more": False,
+    }
+    replies = {
+        "PLAT": {"isError": False, "structuredContent": project_payload},
+        "VOID": {
+            "isError": False,
+            "structuredContent": {"asset_id": "VOID", "issues": [], "has_more": False},
+        },
+        "FIN": {"isError": True, "structuredContent": {"code": "ASSET_UNAVAILABLE"}},
+        "OLD": {"isError": True, "structuredContent": {"code": "CAPABILITY_UNAVAILABLE"}},
+        "OFF": {"isError": True, "structuredContent": {"code": "UPSTREAM_UNAVAILABLE"}},
+        "BAD": {"isError": False, "structuredContent": {**project_payload, "asset_id": "BAD"}},
+    }
+
+    async def invoke(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == endpoint
+        assert request.headers["authorization"] == "Bearer fixture-token"
+        body = json.loads(request.content)
+        assert body["method"] == "tools/call"
+        assert body["params"]["name"] == "list_jira_issues"
+        args = body["params"]["arguments"]
+        project = args["asset_id"]
+        assert args == {"asset_id": project}
+        observed.append(project)
+        return httpx.Response(
+            200,
+            json={"jsonrpc": "2.0", "id": body["id"], "result": replies[project]},
+            headers={"X-Request-Id": request_id},
+        )
+
+    @asynccontextmanager
+    async def authorized(
+        issuer, bound_id, key_file, ca, user, *, agent_id: str, resource, private_key
+    ):
+        assert (issuer, bound_id, user, resource) == (ISSUER, client_id, owner, endpoint)
+        assert agent_id == route.rsplit("/", 1)[-1]
+        assert private_key.startswith(b"-----BEGIN")
+        async with httpx.AsyncClient(transport=httpx.MockTransport(invoke)) as workload_client:
+            yield workload_client, "fixture-token"
+
+    monkeypatch.setattr(jira, "authorized_workload", authorized)
+    employee = await server.user_manager.create(
+        username="jira-project-member", password="TestPass12", role="user"
+    )
+    employee_auth = await auth_header(client, username=employee.username)
+    path = route + "/test-project"
+    payload = {"project_key": "PLAT", "expected_client_id": client_id}
+    assert (await client.post(path, headers=employee_auth, json=payload)).status_code == 403
+    assert (
+        await client.post(path, headers=admin, json={**payload, "project_key": "PLAT OR FIN"})
+    ).status_code == 422
+    assert (
+        await client.post(path, headers=admin, json={**payload, "expected_client_id": "stale"})
+    ).status_code == 409
+    assert not observed
+
+    cases = (
+        ("PLAT", "verified", None),
+        ("VOID", "empty", None),
+        ("FIN", "project_unavailable", None),
+        ("OLD", "project_unavailable", None),
+        ("OFF", "unavailable", "jira_upstream_unavailable"),
+        ("BAD", "unavailable", "gateway_unavailable"),
+    )
+    expected_events = []
+    for project, status, diagnostic in cases:
+        result = await client.post(path, headers=admin, json={**payload, "project_key": project})
+        expected = {"status": status, "gateway_request_id": request_id}
+        if diagnostic:
+            expected["diagnostic"] = diagnostic
+        assert result.status_code == 200 and result.json() == expected
+        expected_events.append(expected)
+    assert observed == [project for project, _, _ in cases]
+    events = bundle.audit_repo.for_target(agent_id, ("jira.binding.test_project",), limit=10)
+    assert [json.loads(event.payload) for event in events] == expected_events[::-1]
+    assert (
+        await client.delete(route, headers=admin, params={"client_id": client_id})
+    ).status_code == 204
+    assert (await client.post(path, headers=admin, json=payload)).json() == {"status": "unbound"}
+    assert len(observed) == len(cases)

@@ -5646,6 +5646,16 @@
       "unavailable": "The issue test failed. Check the gateway connection and Jira service.",
       "unbound": "This expert's binding is no longer usable. Review the configuration."
     },
+    "projectProbe": {
+      "open": "Verify project listing",
+      "title": "Verify project listing · {{expert}}",
+      "run": "Run project test",
+      "verified": "This expert can list issues in the project.",
+      "empty": "Project listing succeeded. The query returned no issues.",
+      "project_unavailable": "The project list is unavailable to this expert. Check the project key and the list tool's invocation and project permissions.",
+      "unavailable": "The project test failed. Check the gateway connection and Jira service.",
+      "unbound": "This expert's binding is no longer usable. Review the configuration."
+    },
     "probe": {
       "ready": "{{expert}} connected and can discover the Jira tool.",
       "missing_tool": "{{expert}} connected, but the Jira tool is missing. Check publication and discovery permissions.",

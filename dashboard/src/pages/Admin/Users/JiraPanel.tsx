@@ -22,7 +22,7 @@ import {
 } from "../../../api/modules/adminJira";
 import { captureAuthSession, isCurrentAuthSession } from "../../../api/request";
 import { apiErrorMessage } from "../../../utils/apiError";
-import JiraIssueProbeModal from "./JiraIssueProbeModal";
+import JiraAccessProbeModal from "./JiraAccessProbeModal";
 import JiraProbeAlert from "./JiraProbeAlert";
 
 export default function JiraPanel() {
@@ -34,9 +34,10 @@ export default function JiraPanel() {
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState<unknown>();
-  const [issueProbe, setIssueProbe] = useState<{
+  const [accessProbe, setAccessProbe] = useState<{
     agentId: string;
     clientId: string;
+    kind: "issue" | "project";
   }>();
   const [probe, setProbe] = useState<
     JiraProbeResult<JiraProbe> & { agentId: string }
@@ -263,24 +264,28 @@ export default function JiraPanel() {
                   >
                     {t("adminJira.test")}
                   </Button>
-                  <Button
-                    disabled={
-                      busyOrLoading ||
-                      !data?.identity_enabled ||
-                      !labels.has(row.agent_id) ||
-                      row.status !== "configured" ||
-                      !row.client_id
-                    }
-                    onClick={() =>
-                      row.client_id &&
-                      setIssueProbe({
-                        agentId: row.agent_id,
-                        clientId: row.client_id,
-                      })
-                    }
-                  >
-                    {t("adminJira.issueProbe.open")}
-                  </Button>
+                  {(["issue", "project"] as const).map((kind) => (
+                    <Button
+                      key={kind}
+                      disabled={
+                        busyOrLoading ||
+                        !data?.identity_enabled ||
+                        !labels.has(row.agent_id) ||
+                        row.status !== "configured" ||
+                        !row.client_id
+                      }
+                      onClick={() =>
+                        row.client_id &&
+                        setAccessProbe({
+                          agentId: row.agent_id,
+                          clientId: row.client_id,
+                          kind,
+                        })
+                      }
+                    >
+                      {t(`adminJira.${kind}Probe.open`)}
+                    </Button>
+                  ))}
                   {row.source === "managed" && row.client_id && (
                     <>
                       <Popconfirm
@@ -333,12 +338,13 @@ export default function JiraPanel() {
           ]}
         />
       </Card>
-      {issueProbe && (
-        <JiraIssueProbeModal
-          agentId={issueProbe.agentId}
-          clientId={issueProbe.clientId}
-          expert={labels.get(issueProbe.agentId) ?? issueProbe.agentId}
-          onClose={() => setIssueProbe(undefined)}
+      {accessProbe && (
+        <JiraAccessProbeModal
+          agentId={accessProbe.agentId}
+          clientId={accessProbe.clientId}
+          kind={accessProbe.kind}
+          expert={labels.get(accessProbe.agentId) ?? accessProbe.agentId}
+          onClose={() => setAccessProbe(undefined)}
         />
       )}
     </Space>

@@ -15,7 +15,16 @@ export type JiraIssueProbe =
   | "unavailable"
   | "unbound";
 
-export type JiraProbeResult<Status extends JiraProbe | JiraIssueProbe> = {
+export type JiraProjectProbe =
+  | "verified"
+  | "empty"
+  | "project_unavailable"
+  | "unavailable"
+  | "unbound";
+
+export type JiraProbeResult<
+  Status extends JiraProbe | JiraIssueProbe | JiraProjectProbe,
+> = {
   status: Status;
   diagnostic?:
     | "configuration_error"
@@ -40,6 +49,8 @@ const PATH = "/admin/jira";
 const bindingPath = (agentId: string) =>
   PATH + "/bindings/" + encodeURIComponent(agentId);
 
+type ProjectProbeInput = { project_key: string; expected_client_id: string };
+
 export const adminJiraApi = {
   config: (signal?: AbortSignal) => request<JiraAdminConfig>(PATH, { signal }),
   save: (endpoint: string) =>
@@ -56,14 +67,15 @@ export const adminJiraApi = {
     ),
   testIssue: (
     agentId: string,
-    values: {
-      project_key: string;
-      issue_key: string;
-      expected_client_id: string;
-    },
+    values: ProjectProbeInput & { issue_key: string },
   ) =>
     request<JiraProbeResult<JiraIssueProbe>>(
       bindingPath(agentId) + "/test-issue",
+      { method: "POST", body: JSON.stringify(values) },
+    ),
+  testProject: (agentId: string, values: ProjectProbeInput) =>
+    request<JiraProbeResult<JiraProjectProbe>>(
+      bindingPath(agentId) + "/test-project",
       { method: "POST", body: JSON.stringify(values) },
     ),
   test: (agentId: string, clientId: string) =>

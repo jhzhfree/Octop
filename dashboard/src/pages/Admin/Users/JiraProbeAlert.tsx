@@ -4,13 +4,14 @@ import type {
   JiraIssueProbe,
   JiraProbe,
   JiraProbeResult,
+  JiraProjectProbe,
 } from "../../../api/modules/adminJira";
 
 export default function JiraProbeAlert({
   result,
   message,
 }: {
-  result: JiraProbeResult<JiraProbe | JiraIssueProbe>;
+  result: JiraProbeResult<JiraProbe | JiraIssueProbe | JiraProjectProbe>;
   message: string;
 }) {
   const { t } = useTranslation();
@@ -18,7 +19,9 @@ export default function JiraProbeAlert({
   return (
     <Alert
       showIcon
-      type={status === "ready" || status === "verified" ? "success" : "warning"}
+      type={
+        ["ready", "verified", "empty"].includes(status) ? "success" : "warning"
+      }
       message={message}
       description={
         (diagnostic || requestId) && (

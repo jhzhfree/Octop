@@ -5646,6 +5646,16 @@
       "unavailable": "查询测试失败。请检查网关连接和 Jira 服务状态。",
       "unbound": "此专家的绑定已失效。请核对配置。"
     },
+    "projectProbe": {
+      "open": "验证项目列表",
+      "title": "验证项目列表 · {{expert}}",
+      "run": "运行项目测试",
+      "verified": "该专家可以列出此项目的工单。",
+      "empty": "项目列表查询通过，本次返回空列表。",
+      "project_unavailable": "当前专家无法列出该项目的工单。请核对项目键、列表工具调用权限和项目授权。",
+      "unavailable": "项目测试失败。请检查网关连接和 Jira 服务状态。",
+      "unbound": "此专家的绑定已失效。请核对配置。"
+    },
     "probe": {
       "ready": "{{expert}} 已连接，能够发现 Jira 查询工具。",
       "missing_tool": "{{expert}} 已连接，但查不到 Jira 查询工具。请核对发布和发现授权。",
