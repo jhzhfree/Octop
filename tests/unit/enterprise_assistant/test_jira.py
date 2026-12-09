@@ -32,9 +32,10 @@ async def test_jira_tool_uses_bound_identity_and_filters_result(tmp_path, monkey
             settings_repo=SimpleNamespace(get=lambda _: None),
         ),
     )
-    assert jira.build_jira_tool(repos, "other") is None
-    tool = jira.build_jira_tool(repos, "expert")
-    assert tool is not None
+    assert not jira.build_jira_tools(repos, "other")
+    tools = {tool.name: tool for tool in jira.build_jira_tools(repos, "expert")}
+    tool = tools["get_jira_issue"]
+    list_issues = tools["list_jira_issues"]
     args = {"asset_id": "PLAT", "issue_key": "PLAT-42"}
     calls = []
     issued = {
@@ -62,6 +63,23 @@ async def test_jira_tool_uses_bound_identity_and_filters_result(tmp_path, monkey
         yield object(), "fixture-token"
 
     async def rpc(_, endpoint, access, method, name, params, *, post):
+        if name == "list_jira_issues":
+            assert (endpoint, access, method, params) == (
+                MCP,
+                "fixture-token",
+                "tools/call",
+                {"name": "list_jira_issues", "arguments": {"asset_id": "PLAT"}},
+            )
+            return {
+                "result": {
+                    "isError": False,
+                    "structuredContent": {
+                        "asset_id": "PLAT",
+                        "issues": [{**issued, "hidden": "private"}],
+                        "has_more": True,
+                    },
+                }
+            }
         assert (endpoint, access, method, name, params) == (
             MCP,
             "fixture-token",
@@ -78,14 +96,26 @@ async def test_jira_tool_uses_bound_identity_and_filters_result(tmp_path, monkey
             args, config={"configurable": {"user": user, "agent_id": agent}}
         )
         assert result == {"error": "JIRA_ACCESS_DENIED"}
+        assert await list_issues.ainvoke(
+            {"asset_id": "PLAT"}, config={"configurable": {"user": user, "agent_id": agent}}
+        ) == {"error": "JIRA_ACCESS_DENIED"}
     config = {"configurable": {"user": "19", "agent_id": "expert"}}
     assert await tool.ainvoke({**args, "issue_key": "FIN-7"}, config=config) == {
         "error": "JIRA_ISSUE_UNAVAILABLE"
     }
     assert not calls
     assert await tool.ainvoke(args, config=config) == issued
+    assert await list_issues.ainvoke({"asset_id": "PLAT"}, config=config) == {
+        "asset_id": "PLAT",
+        "issues": [{key: value for key, value in issued.items() if key != "asset_id"}],
+        "has_more": True,
+    }
     issued["asset_id"] = "FIN"
     assert await tool.ainvoke(args, config=config) == {"error": "JIRA_GATEWAY_UNAVAILABLE"}
+    issued["issue_key"] = "FIN-7"
+    assert await list_issues.ainvoke({"asset_id": "PLAT"}, config=config) == {
+        "error": "JIRA_GATEWAY_UNAVAILABLE"
+    }
     enrollment.write_text("{}")
     assert await tool.ainvoke(args, config=config) == {"error": "JIRA_ACCESS_DENIED"}
-    assert calls == [CLIENT, CLIENT]
+    assert calls == [CLIENT] * 4
