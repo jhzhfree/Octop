@@ -84,7 +84,7 @@
 
 1. 用管理员账号打开 **用户管理 → Jira 配置**，保存 Jira 服务的完整 Modern HTTPS 地址，例如 `https://mcp.example.com/mcp/acme/jira/modern`。私有 CA 通过 Octop 服务器的 `OCTOP_JIRA_MCP_CA_FILE` 加载。
 2. 选择员工的私人专家并绑定。Octop 生成该专家专用的工作负载密钥并加密保存，页面显示客户端 ID。
-3. 在 enterprise-mcp 的 Octop 签发方配置中加入该客户端 ID，把它绑定到员工的网关主体，并授予 Jira 服务连接、`get_jira_issue` 的发现和调用权限，以及获准的 Jira 项目键。使用网关部署流程加载更新后，返回 Octop 点击 **测试连接**，确认所选专家能发现 Jira 工具。
+3. 在 enterprise-mcp 打开 **主体与凭证**，找到员工对应的网关 Agent，点击 **管理身份**。选择 Octop 签发方，勾选 **登记 Octop 工作负载**，粘贴客户端 ID 并点击 **绑定身份**。此选项由网关部署者为 Octop 签发方一次性启用。沿用静态白名单的部署仍可通过 `clientIds` 和普通外部身份绑定接入。在网关的 **访问授权** 中授予 Jira 服务连接、`get_jira_issue` 的发现和调用权限，以及获准的 Jira 项目键。返回 Octop 点击 **测试连接**，确认所选专家能发现 Jira 工具。[网关启用托管登记](https://github.com/jhzhfree/enterprise-mcp/blob/feature/ai-tagent-platform-phase1/docs/production.md#实时复核员工工作负载)
 4. 在该专家的绑定行点击 **验证工单查询**，输入测试项目键和该项目中的工单，例如 `PLAT` 与 `PLAT-42`。测试使用同一专家身份执行一次只读查询，并显示能否读取该工单。Octop 审计记录管理员、专家和验收结果。换一个未授予的项目重复验证时，界面显示工单不可用，具体范围由网关核验。
 
 服务器原有的 `OCTOP_JIRA_MCP_ENDPOINT` 和 `OCTOP_JIRA_ENROLLMENTS_FILE` 登记继续可用。后台会标明配置来源。某个专家被后台绑定后，使用后台登记。解除后台绑定会停用该专家的 Jira 调用，即便服务器文件中还有对应条目。服务地址变更后，使用新地址的专家需重新绑定并在网关更新客户端授权。服务器登记文件按专家的内部智能体 ID 索引，私钥由 Octop 后端按绝对路径读取。
