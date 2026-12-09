@@ -7,6 +7,16 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
+from langchain.agents import create_agent
+from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.tools import tool as model_tool
+from pydantic import Field
+
+from octop.infra.agents.middleware.jira_discovery import (
+    JiraToolDiscoveryMiddleware,
+    jira_discovery_scope,
+)
 from octop.infra.enterprise_assistant import jira
 
 if TYPE_CHECKING:
@@ -15,6 +25,117 @@ if TYPE_CHECKING:
 CLIENT = "octop-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 MCP = "https://mcp.example/mcp/acme/jira/modern"
 ISSUER = "https://octop.example/identity"
+
+
+class _DiscoveryModel(FakeMessagesListChatModel):
+    offered: list[set[str]] = Field(default_factory=list)
+
+    def bind_tools(self, tools, **kwargs):
+        self.offered.append({tool.name for tool in tools})
+        return self
+
+
+async def test_chat_rediscovers_per_turn_and_blocks_a_hidden_jira_tool(tmp_path, monkeypatch):
+    monkeypatch.setenv("OCTOP_JIRA_MCP_ENDPOINT", MCP)
+    enrollment = tmp_path / "jira.json"
+    enrollment.write_text(
+        json.dumps({"expert": {"client_id": CLIENT, "key_file": str(enrollment)}})
+    )
+    monkeypatch.setenv("OCTOP_JIRA_ENROLLMENTS_FILE", str(enrollment))
+    repos = cast(
+        "RepoBundle",
+        SimpleNamespace(
+            agent_repo=SimpleNamespace(get=lambda _: SimpleNamespace(user_id=19, enabled=True)),
+            user_repo=SimpleNamespace(get=lambda _: SimpleNamespace(disabled=False)),
+            settings_repo=SimpleNamespace(get=lambda _: None),
+        ),
+    )
+
+    @model_tool
+    def unrelated() -> str:
+        """Keep a non-Jira tool available when the Jira gateway is unavailable."""
+        return "ok"
+
+    calls = []
+    names = ["get_jira_issue"]
+    hide_list = True
+
+    async def rpc(_, agent_id, employee_id, method, name, params, *, expected_client_id):
+        assert (agent_id, employee_id, method, name, expected_client_id) == (
+            "expert",
+            19,
+            "tools/list",
+            None,
+            CLIENT,
+        )
+        calls.append(params.get("cursor"))
+        if "cursor" not in params and hide_list:
+            return {
+                "result": {
+                    "tools": [
+                        {
+                            "name": "list_jira_issues",
+                            "annotations": {"readOnlyHint": True},
+                            "_meta": {"io.enterprisemcp/invocationGranted": False},
+                        }
+                    ],
+                    "nextCursor": "next",
+                }
+            }, None
+        return {
+            "result": {
+                "tools": [
+                    {"name": tool_name, "annotations": {"readOnlyHint": True}}
+                    for tool_name in names
+                ]
+            }
+        }, None
+
+    monkeypatch.setattr(jira, "jira_rpc", rpc)
+    model = _DiscoveryModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "list_jira_issues",
+                        "args": {"asset_id": "PLAT"},
+                        "id": "hidden",
+                    }
+                ],
+            ),
+            AIMessage(content="Done"),
+        ]
+    )
+    chat = create_agent(
+        model,
+        [*jira.build_jira_tools(repos, "expert"), unrelated],
+        middleware=[JiraToolDiscoveryMiddleware(repos, "expert")],
+    )
+    config = {"configurable": {"user": "19", "agent_id": "expert"}}
+    with jira_discovery_scope():
+        result = await chat.ainvoke({"messages": [{"role": "user", "content": "Jira"}]}, config)
+    (denied,) = [message for message in result["messages"] if isinstance(message, ToolMessage)]
+    assert json.loads(denied.content) == {"error": "JIRA_ACCESS_DENIED"}
+    assert model.offered == [{"get_jira_issue", "unrelated"}] * 2
+    assert calls == [None, "next"]
+
+    model.responses = [AIMessage(content="Done")]
+    model.i = 0
+    hide_list = False
+    names[:] = ["list_jira_issues"]
+    with jira_discovery_scope():
+        await chat.ainvoke({"messages": [{"role": "user", "content": "Jira"}]}, config)
+    assert model.offered[-1] == {"list_jira_issues", "unrelated"}
+    assert calls == [None, "next", None]
+
+    with jira_discovery_scope():
+        await chat.ainvoke(
+            {"messages": [{"role": "user", "content": "Jira"}]},
+            {"configurable": {"user": "20", "agent_id": "expert"}},
+        )
+    assert model.offered[-1] == {"unrelated"}
+    assert calls == [None, "next", None]
 
 
 async def test_jira_tool_uses_bound_identity_and_filters_result(tmp_path, monkeypatch):

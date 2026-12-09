@@ -26,6 +26,10 @@ from octop.i18n.domains.agents import (
 )
 from octop.infra.agents.memory.backend import memory_backend_from_agent_config
 from octop.infra.agents.memory.slim import MemorySlimCoordinator
+from octop.infra.agents.middleware.jira_discovery import (
+    JiraToolDiscoveryMiddleware,
+    jira_discovery_scope,
+)
 from octop.infra.agents.providers import ProviderStore, sync_providers_to_harness
 from octop.infra.agents.security import SecuritySettingsStore, ToolGuardRulesStore
 from octop.infra.agents.security.hitl_session import (
@@ -1677,7 +1681,8 @@ class AgentManager:
     async def _track_invocation(self, agent_id: str) -> AsyncIterator[None]:
         await self._begin_invocation(agent_id)
         try:
-            yield
+            with jira_discovery_scope():
+                yield
         finally:
             self._end_invocation(agent_id)
 
@@ -3672,8 +3677,12 @@ class AgentManager:
         from octop.infra.enterprise_assistant.tools import build_assistant_tools  # noqa: PLC0415
 
         enterprise_tools = build_assistant_tools(self._repos) if not team_host else []
-        if not team_host and row.user_id is not None:
-            enterprise_tools.extend(build_jira_tools(self._repos, row.agent_id))
+        jira_tools = (
+            build_jira_tools(self._repos, row.agent_id)
+            if not team_host and row.user_id is not None
+            else []
+        )
+        enterprise_tools.extend(jira_tools)
         sanitize_plugin_tool_names(
             plugin_tools,
             reserved={
@@ -3724,6 +3733,7 @@ class AgentManager:
             KnowledgeSearchHintMiddleware(),
             BrowserProfileMiddleware(),
             KnowledgeSourceScopeMiddleware(),
+            *([JiraToolDiscoveryMiddleware(self._repos, row.agent_id)] if jira_tools else []),
             BinaryReadGuardMiddleware(),
             WorkspaceImageMaterializeMiddleware(workspace=ws),
             ThreadArtifactsMiddleware(
