@@ -78,6 +78,25 @@
 3. 让乙的刷新授权和访问令牌均到期。检查面板显示「授权已到期」，旧审批失效，ERP 台账没有新增写入。重新办理需要新的个人授权和审批。
 4. 甲撤销个人授权。核对 ERP 已接收撤销请求，且旧审批不能继续执行。再次授权后，验证新的 consent 版本仍无法执行撤销前的审批。
 
+## 专家查询 Jira 工单
+
+先在 enterprise-mcp 发布 `get_jira_issue`。为员工本人拥有的专家分别登记工作负载，受众设为 Jira 服务的完整 Modern HTTPS 地址。在网关绑定各自的工作负载，授予服务连接、工具调用和对应 Jira 项目键。Jira 服务账号的 PAT 继续由适配器的部署人员保管。[Jira 连接和工具配置](https://github.com/jhzhfree/enterprise-mcp/blob/feature/ai-tagent-platform-phase1/docs/integration.md#jira-data-center-工单查询)
+
+在 Octop 配置 `OCTOP_JIRA_MCP_ENDPOINT` 为上述 Modern 地址，配置 `OCTOP_JIRA_ENROLLMENTS_FILE` 指向由部署方维护的专家登记文件。私有 CA 通过 `OCTOP_JIRA_MCP_CA_FILE` 加载。沿用 Octop 身份签发及网关实时状态复核配置。登记文件按专家的内部智能体 ID 索引，私钥由 Octop 后端按绝对路径读取。
+
+```json
+{
+  "project-expert-alice": {
+    "client_id": "octop-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    "key_file": "/run/secrets/jira-expert-alice.pem"
+  }
+}
+```
+
+启动或重新加载专家后，员工用本人账号进入该专家的执行模式聊天，询问某个 Jira 工单的状态。工具从当前会话取得员工身份，并向身份服务证明专家与目标服务的登记关系。工具的业务参数只有项目键与工单编号。使用分别只有 `PLAT` 和 `FIN` 权限的两名员工验收，检查获准查询、跨员工和跨项目拒绝、目录停用后再次调用，以及 Jira 恢复后的查询。网关审计可按工作负载主体与 `MCP_CONNECTION` 查询。
+
+## 上线验收边界
+
 采购已使用真实服务通过本地 HTTPS 联调，ERP 使用隔离测试实现。Octop 与实际运行的 AKB 后端通过 HTTPS 验证了员工目录、检索、无权库拒绝和旧固定库绑定，检索片段由测试服务提供。企业微信使用分页和成员状态测试响应。上线前需要用企业微信测试企业验证通讯录权限和成员状态，并按实际 ERP 的接口、认证、字段和幂等约定在测试账套验收。 [完整平台设计](../design/ai-tagent-platform-design.md) · [发布检查](../release-readiness.md)
 
 从统一身份配置到员工私人专家的完整使用路径、数据作用域和验收办法见 [一期产品操作与验收](product-delivery.md)。

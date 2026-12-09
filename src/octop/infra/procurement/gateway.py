@@ -6,8 +6,6 @@ import hashlib
 import json
 import os
 import re
-import ssl
-import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -17,14 +15,14 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
-import jwt
 
-from octop.infra.identity.workloads import ASSERTION_TYPE
+from octop.infra.identity.workload_mcp import GatewayUnavailable as GatewayUnavailable
+from octop.infra.identity.workload_mcp import authorized_workload, modern_rpc
+from octop.infra.identity.workload_mcp import post_json as _post
 from octop.infra.knowledge.external.http import validate_endpoint
 
 _TOOL = "create_purchase_requisition"
 _STATUS_URI = "emp://write-requests/status?key="
-_PROTOCOL = "2026-07-28"
 _CENTER = re.compile(r"[A-Z0-9][A-Z0-9_-]{0,63}")
 _RESULTS = {
     "WRITE_APPROVAL_REQUIRED": "PENDING",
@@ -53,10 +51,6 @@ _OBSERVED_STATES = frozenset(
         "STALE",
     }
 )
-
-
-class GatewayUnavailable(Exception):
-    """The gateway response cannot establish the current workflow state."""
 
 
 class DelegationRequired(Exception):
@@ -270,81 +264,19 @@ class ProcurementGateway:
 
     @asynccontextmanager
     async def _authorized(self) -> AsyncIterator[tuple[httpx.AsyncClient, str]]:
-        token_endpoint = self.issuer + "/v1/token"
-        context = ssl.create_default_context(cafile=self.ca_file)
-        key = Path(self.signing_key_file).read_bytes()
-        now = int(time.time())
-        ownership = {"employee_id": self.employee_id} if self.employee_id is not None else {}
-        try:
-            assertion = jwt.encode(
-                {
-                    "iss": self.client_id,
-                    "sub": self.client_id,
-                    "aud": token_endpoint,
-                    "iat": now,
-                    "exp": now + 30,
-                    "jti": uuid.uuid4().hex,
-                    **ownership,
-                },
-                key,
-                algorithm="RS256",
-            )
-        except jwt.PyJWTError as exc:
-            raise GatewayUnavailable() from exc
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(20, connect=5),
-            follow_redirects=False,
-            trust_env=False,
-            verify=context,
-        ) as client:
-            token_body = await _post(
-                client,
-                token_endpoint,
-                data={
-                    "grant_type": "client_credentials",
-                    "client_id": self.client_id,
-                    "client_assertion_type": ASSERTION_TYPE,
-                    "client_assertion": assertion,
-                },
-            )
-            access = token_body.get("access_token")
-            if (
-                token_body.get("token_type") != "Bearer"
-                or not isinstance(access, str)
-                or not re.fullmatch(r"[A-Za-z0-9_.-]{1,8192}", access)
-            ):
-                raise GatewayUnavailable()
-            yield client, access
+        async with authorized_workload(
+            self.issuer,
+            self.client_id,
+            self.signing_key_file,
+            self.ca_file,
+            self.employee_id,
+            post=_post,
+        ) as session:
+            yield session
 
     async def _rpc(self, method: str, name: str, params: dict[str, Any]) -> dict[str, Any]:
         async with self._authorized() as (client, access):
-            call_id = uuid.uuid4().hex
-            reply = await _post(
-                client,
-                self.endpoint,
-                headers={
-                    "Authorization": f"Bearer {access}",
-                    "Mcp-Method": method,
-                    "Mcp-Name": name,
-                    "MCP-Protocol-Version": _PROTOCOL,
-                    "Accept": "application/json, text/event-stream",
-                },
-                json={
-                    "jsonrpc": "2.0",
-                    "id": call_id,
-                    "method": method,
-                    "params": {
-                        **params,
-                        "_meta": {
-                            "io.modelcontextprotocol/protocolVersion": _PROTOCOL,
-                            "io.modelcontextprotocol/clientCapabilities": {},
-                        },
-                    },
-                },
-            )
-        if reply.get("jsonrpc") != "2.0" or reply.get("id") != call_id:
-            raise GatewayUnavailable()
-        return reply
+            return await modern_rpc(client, self.endpoint, access, method, name, params, post=_post)
 
 
 def _receipt(data: Any, asset: str) -> dict[str, str]:
@@ -412,20 +344,3 @@ def _uuid(value: Any) -> str | None:
         return str(uuid.UUID(value))
     except ValueError:
         return None
-
-
-async def _post(client: httpx.AsyncClient, url: str, **options: Any) -> dict[str, Any]:
-    try:
-        async with client.stream("POST", url, **options) as response:
-            response.raise_for_status()
-            content = bytearray()
-            async for chunk in response.aiter_bytes():
-                if len(content) + len(chunk) > _MAX_REPLY:
-                    raise GatewayUnavailable()
-                content.extend(chunk)
-            result = json.loads(content)
-    except (httpx.HTTPError, ValueError) as exc:
-        raise GatewayUnavailable() from exc
-    if not isinstance(result, dict):
-        raise GatewayUnavailable()
-    return result

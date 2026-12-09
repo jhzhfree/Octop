@@ -196,9 +196,14 @@ class WorkloadIdentity:
             claims = self._verify_assertion(key, assertion, client_id, self.token_endpoint, now)
             policy = agent_policy(row["agent_id"])
             expected_owner = claims.get("employee_id")
-            if policy is None or (
-                "employee_id" in claims
-                and (type(expected_owner) is not int or expected_owner != policy.owner_id)
+            if (
+                policy is None
+                or (
+                    "employee_id" in claims
+                    and (type(expected_owner) is not int or expected_owner != policy.owner_id)
+                )
+                or ("agent_id" in claims and claims["agent_id"] != row["agent_id"])
+                or ("resource" in claims and claims["resource"] != row["audience"])
             ):
                 raise CredentialRejected
             conn.execute("DELETE FROM used_assertions WHERE expires_at <= ?", (now,))

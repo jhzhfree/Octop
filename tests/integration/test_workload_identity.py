@@ -133,6 +133,20 @@ async def test_enroll_exchange_replay_and_revoke(identity_client) -> None:
     assert (await client.post(ENROLL, json=enrollment)).status_code == 201
     assert (await client.post(ENROLL, json=enrollment)).status_code == 401
 
+    for expected in ({"agent_id": "another-expert"}, {"resource": RESOURCE + "/other"}):
+        wrong_binding = {
+            **form,
+            "client_assertion": assertion(key, client_id, ticket["token_endpoint"], **expected),
+        }
+        assert (await client.post(TOKEN, data=wrong_binding)).status_code == 401
+    bound = {
+        **form,
+        "client_assertion": assertion(
+            key, client_id, ticket["token_endpoint"], agent_id=agent_id, resource=RESOURCE
+        ),
+    }
+    assert (await client.post(TOKEN, data=bound)).status_code == 200
+
     token_response = await client.post(TOKEN, data=form)
     assert token_response.status_code == 200, token_response.text
     issued = token_response.json()["access_token"]
