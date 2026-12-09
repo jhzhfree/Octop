@@ -5609,7 +5609,7 @@
     "legacyError": "Could not read the Jira enrollment file. Check the server configuration.",
     "identityRequired": "Enable the workload identity issuer on the server first.",
     "bindings": "Expert bindings",
-    "gatewayGrantHint": "After binding, add the client ID to the enterprise-mcp allowlist and grant tool discovery, invocation, and project access. Then test the connection.",
+    "gatewayGrantHint": "Register the client ID under Subjects and credentials → Manage identity in enterprise-mcp, or use the configured allowlist. Grant tool discovery, invocation, and project access, then test the connection.",
     "expert": "Private employee expert",
     "bind": "Bind expert",
     "source": "Configuration source",
@@ -5624,6 +5624,15 @@
     "confirmRebind": "Rebinding creates a new client ID and revokes the previous enrollment. Continue?",
     "confirmRemove": "Remove this expert's Jira binding?",
     "error": "Could not complete the Jira configuration request.",
+    "gatewayRequestId": "Gateway request ID",
+    "diagnostic": {
+      "configuration_error": "Check the Jira binding and the Octop workload issuer URL.",
+      "identity_rejected": "Octop rejected the token request. Check the employee directory, the expert enrollment, and its MCP service URL.",
+      "identity_unavailable": "Octop could not obtain a workload token. Check the issuer, its TLS certificate, and the enrollment key.",
+      "gateway_denied": "The MCP gateway refused access. Check the client registration, Agent status, and service authorization in enterprise-mcp.",
+      "gateway_unavailable": "The MCP gateway did not return a usable response. Check the service URL, TLS certificate, publication status, and service access.",
+      "jira_upstream_unavailable": "The gateway reached the Jira connector, but it did not return a usable result. Check the adapter, the Jira service, and its service account."
+    },
     "issueProbe": {
       "open": "Verify issue access",
       "title": "Verify issue access · {{expert}}",

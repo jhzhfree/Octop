@@ -25,10 +25,26 @@ class GatewayUnavailable(Exception):
     """The gateway response cannot establish the current operation state."""
 
 
-async def post_json(client: httpx.AsyncClient, url: str, **options: Any) -> dict[str, Any]:
+class GatewayHttpError(GatewayUnavailable):
+    """An unsuccessful HTTP response, without remote response content."""
+
+    def __init__(self, status: int) -> None:
+        self.status = status
+
+
+async def post_json(
+    client: httpx.AsyncClient,
+    url: str,
+    *,
+    on_headers: Callable[[httpx.Headers], None] | None = None,
+    **options: Any,
+) -> dict[str, Any]:
     try:
         async with client.stream("POST", url, **options) as response:
-            response.raise_for_status()
+            if on_headers is not None:
+                on_headers(response.headers)
+            if not response.is_success:
+                raise GatewayHttpError(response.status_code)
             content = bytearray()
             async for chunk in response.aiter_bytes():
                 if len(content) + len(chunk) > _MAX_REPLY:

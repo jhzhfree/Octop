@@ -15,6 +15,18 @@ export type JiraIssueProbe =
   | "unavailable"
   | "unbound";
 
+export type JiraProbeResult<Status extends JiraProbe | JiraIssueProbe> = {
+  status: Status;
+  diagnostic?:
+    | "configuration_error"
+    | "identity_rejected"
+    | "identity_unavailable"
+    | "gateway_denied"
+    | "gateway_unavailable"
+    | "jira_upstream_unavailable";
+  gateway_request_id?: string;
+};
+
 export interface JiraAdminConfig {
   identity_enabled: boolean;
   endpoint: string | null;
@@ -50,12 +62,15 @@ export const adminJiraApi = {
       expected_client_id: string;
     },
   ) =>
-    request<{ status: JiraIssueProbe }>(bindingPath(agentId) + "/test-issue", {
-      method: "POST",
-      body: JSON.stringify(values),
-    }),
-  test: (agentId: string) =>
-    request<{ status: JiraProbe }>(bindingPath(agentId) + "/test", {
-      method: "POST",
-    }),
+    request<JiraProbeResult<JiraIssueProbe>>(
+      bindingPath(agentId) + "/test-issue",
+      { method: "POST", body: JSON.stringify(values) },
+    ),
+  test: (agentId: string, clientId: string) =>
+    request<JiraProbeResult<JiraProbe>>(
+      bindingPath(agentId) +
+        "/test?expected_client_id=" +
+        encodeURIComponent(clientId),
+      { method: "POST" },
+    ),
 };

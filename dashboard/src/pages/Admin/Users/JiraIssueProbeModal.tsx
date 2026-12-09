@@ -4,9 +4,11 @@ import { useTranslation } from "react-i18next";
 import {
   adminJiraApi,
   type JiraIssueProbe,
+  type JiraProbeResult,
 } from "../../../api/modules/adminJira";
 import { captureAuthSession, isCurrentAuthSession } from "../../../api/request";
 import { apiErrorMessage } from "../../../utils/apiError";
+import JiraProbeAlert from "./JiraProbeAlert";
 
 type Values = { project_key: string; issue_key: string };
 
@@ -23,14 +25,14 @@ export default function JiraIssueProbeModal({
 }) {
   const { t } = useTranslation();
   const [running, setRunning] = useState(false);
-  const [status, setStatus] = useState<JiraIssueProbe>();
+  const [result, setResult] = useState<JiraProbeResult<JiraIssueProbe>>();
   const [error, setError] = useState<unknown>();
   const [form] = Form.useForm<Values>();
 
   async function verify(values: Values) {
     const session = captureAuthSession();
     setRunning(true);
-    setStatus(undefined);
+    setResult(undefined);
     setError(undefined);
     try {
       const result = await adminJiraApi.testIssue(agentId, {
@@ -38,7 +40,7 @@ export default function JiraIssueProbeModal({
         issue_key: values.issue_key.trim().toUpperCase(),
         expected_client_id: clientId,
       });
-      if (isCurrentAuthSession(session)) setStatus(result.status);
+      if (isCurrentAuthSession(session)) setResult(result);
     } catch (cause) {
       if (isCurrentAuthSession(session)) setError(cause);
     } finally {
@@ -59,7 +61,7 @@ export default function JiraIssueProbeModal({
         disabled={running}
         onFinish={(values) => void verify(values)}
         onValuesChange={() => {
-          setStatus(undefined);
+          setResult(undefined);
           setError(undefined);
         }}
       >
@@ -107,13 +109,13 @@ export default function JiraIssueProbeModal({
           {t("adminJira.issueProbe.run")}
         </Button>
       </Form>
-      {status && (
-        <Alert
-          style={{ marginTop: 16 }}
-          showIcon
-          type={status === "verified" ? "success" : "warning"}
-          message={t(`adminJira.issueProbe.${status}`)}
-        />
+      {result && (
+        <div style={{ marginTop: 16 }}>
+          <JiraProbeAlert
+            result={result}
+            message={t(`adminJira.issueProbe.${result.status}`)}
+          />
+        </div>
       )}
       {error != null && (
         <Alert

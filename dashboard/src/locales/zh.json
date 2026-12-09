@@ -5609,7 +5609,7 @@
     "legacyError": "读取服务器的 Jira 登记失败，请检查部署配置。",
     "identityRequired": "请先在服务器启用工作负载身份。",
     "bindings": "专家绑定",
-    "gatewayGrantHint": "绑定后，将客户端 ID 加入 enterprise-mcp 的许可清单，并为该主体授予 Jira 工具发现、调用和项目权限，再测试连接。",
+    "gatewayGrantHint": "在 enterprise-mcp 的「主体与凭证 → 管理身份」登记客户端 ID，也可沿用部署许可清单。授予工具发现、调用和项目权限后，再测试连接。",
     "expert": "员工私人专家",
     "bind": "绑定专家",
     "source": "配置来源",
@@ -5624,6 +5624,15 @@
     "confirmRebind": "重新绑定会生成新的客户端 ID 并吊销原登记。继续？",
     "confirmRemove": "解除此专家的 Jira 绑定？",
     "error": "无法完成 Jira 配置请求。",
+    "gatewayRequestId": "网关请求编号",
+    "diagnostic": {
+      "configuration_error": "请检查 Jira 绑定和 Octop 工作负载签发方地址。",
+      "identity_rejected": "Octop 拒绝换证。请检查员工目录、专家登记状态及登记使用的 MCP 服务地址。",
+      "identity_unavailable": "Octop 无法取得工作负载令牌。请检查签发方、TLS 证书及登记密钥。",
+      "gateway_denied": "MCP 网关拒绝访问。请在 enterprise-mcp 核对客户端登记、Agent 状态和服务授权。",
+      "gateway_unavailable": "MCP 网关未返回可用结果。请检查服务地址、TLS 证书、服务发布状态和连接授权。",
+      "jira_upstream_unavailable": "Jira 连接器未返回可用结果。请检查适配器、Jira 服务和服务账号。"
+    },
     "issueProbe": {
       "open": "验证工单查询",
       "title": "验证工单查询 · {{expert}}",

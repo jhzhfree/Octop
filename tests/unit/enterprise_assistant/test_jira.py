@@ -61,7 +61,7 @@ async def test_jira_tool_uses_bound_identity_and_filters_result(tmp_path, monkey
         calls.append(client_id)
         yield object(), "fixture-token"
 
-    async def rpc(_, endpoint, access, method, name, params):
+    async def rpc(_, endpoint, access, method, name, params, *, post):
         assert (endpoint, access, method, name, params) == (
             MCP,
             "fixture-token",

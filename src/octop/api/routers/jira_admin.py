@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from typing import Literal
 
@@ -12,7 +11,14 @@ from pydantic import BaseModel, Field
 
 from octop.api.deps import require_admin
 from octop.infra.db.services import RepoBundle
-from octop.infra.enterprise_assistant.jira import probe_jira, probe_jira_issue, valid_jira_issue
+from octop.infra.enterprise_assistant.jira import (
+    JiraDiagnostic,
+    JiraIssueProbeStatus,
+    JiraProbeStatus,
+    probe_jira,
+    probe_jira_issue,
+    valid_jira_issue,
+)
 from octop.infra.enterprise_assistant.jira_config import (
     JiraConfigConflict,
     bind_jira_expert,
@@ -60,8 +66,15 @@ class BindingChange(BaseModel):
     expected_client_id: str | None = Field(default=None, max_length=42)
 
 
-class ProbeView(BaseModel):
-    status: Literal["ready", "missing_tool", "unavailable", "unbound"]
+class ProbeDetails(BaseModel):
+    diagnostic: JiraDiagnostic | None = Field(default=None, description="Recognized failure stage")
+    gateway_request_id: str | None = Field(
+        default=None, description="Gateway request ID for correlating audit records"
+    )
+
+
+class ProbeView(ProbeDetails):
+    status: JiraProbeStatus
 
 
 class IssueProbeRequest(BaseModel):
@@ -70,8 +83,8 @@ class IssueProbeRequest(BaseModel):
     expected_client_id: str = Field(min_length=1, max_length=42)
 
 
-class IssueProbeView(BaseModel):
-    status: Literal["verified", "issue_unavailable", "unavailable", "unbound"]
+class IssueProbeView(ProbeDetails):
+    status: JiraIssueProbeStatus
 
 
 def mount_jira_admin(
@@ -187,21 +200,41 @@ def mount_jira_admin(
         record(user, "jira.binding.remove", agent_id)
 
     @settings_router.post(
-        "/bindings/{agent_id}/test", summary="Test Jira tool discovery as the bound expert"
+        "/bindings/{agent_id}/test",
+        summary="Test Jira tool discovery as the bound expert",
+        response_model_exclude_none=True,
     )
-    async def test_binding(agent_id: str, user: User = Depends(_admin)) -> ProbeView:
+    async def test_binding(
+        agent_id: str,
+        expected_client_id: str | None = Query(default=None, max_length=42),
+        user: User = Depends(_admin),
+    ) -> ProbeView:
         workload_identity()
         bundle = repos()
         expert = private_expert(bundle, agent_id)
         if expert is None or expert.user_id is None:
             raise HTTPException(404, "An enabled private employee expert is required")
-        status = await probe_jira(bundle, agent_id, expert.user_id)
-        record(user, "jira.binding.test", agent_id)
-        return ProbeView(status=status)
+        try:
+            result = await probe_jira(bundle, agent_id, expert.user_id, expected_client_id)
+        except JiraConfigConflict as exc:
+            raise HTTPException(409, "Jira binding changed. Reload and retry.") from exc
+        response = ProbeView(
+            status=result.status,
+            diagnostic=result.diagnostic,
+            gateway_request_id=result.gateway_request_id,
+        )
+        bundle.audit_repo.user_event(
+            user.username,
+            "jira.binding.test",
+            target=agent_id,
+            payload=response.model_dump_json(exclude_none=True),
+        )
+        return response
 
     @settings_router.post(
         "/bindings/{agent_id}/test-issue",
         summary="Verify read access to a sample Jira issue as the bound expert",
+        response_model_exclude_none=True,
     )
     async def test_issue(
         agent_id: str, body: IssueProbeRequest, user: User = Depends(_admin)
@@ -214,7 +247,7 @@ def mount_jira_admin(
         if not valid_jira_issue(body.project_key, body.issue_key):
             raise HTTPException(422, "Use a Jira issue key in the specified project")
         try:
-            status = await probe_jira_issue(
+            result = await probe_jira_issue(
                 bundle,
                 agent_id,
                 expert.user_id,
@@ -224,12 +257,17 @@ def mount_jira_admin(
             )
         except JiraConfigConflict as exc:
             raise HTTPException(409, "Jira binding changed. Reload and retry.") from exc
+        response = IssueProbeView(
+            status=result.status,
+            diagnostic=result.diagnostic,
+            gateway_request_id=result.gateway_request_id,
+        )
         bundle.audit_repo.user_event(
             user.username,
             "jira.binding.test_issue",
             target=agent_id,
-            payload=json.dumps({"status": status}),
+            payload=response.model_dump_json(exclude_none=True),
         )
-        return IssueProbeView(status=status)
+        return response
 
     router.include_router(settings_router)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -395,6 +396,7 @@ async def test_jira_issue_admin_probe_checks_employee_scope_without_returning_is
     from contextlib import asynccontextmanager
 
     from octop.infra.enterprise_assistant import jira
+    from octop.infra.identity.workload_mcp import GatewayHttpError
 
     client, admin, agent_id, server = identity_client
     endpoint = "https://mcp.example/mcp/acme/jira/modern"
@@ -408,6 +410,10 @@ async def test_jira_issue_admin_probe_checks_employee_scope_without_returning_is
     owner_id = bundle.agent_repo.get(agent_id).user_id
     expected_agent_id = agent_id
     observed = []
+    request_id = "b8edec5f-4241-4841-b34a-4ad9af9aef06"
+    identity_status = None
+    gateway_status = 200
+    gateway_request_id = request_id
 
     @asynccontextmanager
     async def authorized(issuer, bound_id, key_file, ca, user, *, agent_id, resource, private_key):
@@ -420,7 +426,10 @@ async def test_jira_issue_admin_probe_checks_employee_scope_without_returning_is
         )
         assert agent_id == expected_agent_id
         assert private_key.startswith(b"-----BEGIN")
-        yield object(), "fixture-token"
+        if identity_status:
+            raise GatewayHttpError(identity_status)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(invoke)) as workload_client:
+            yield workload_client, "fixture-token"
 
     replies = iter(
         [
@@ -439,18 +448,25 @@ async def test_jira_issue_admin_probe_checks_employee_scope_without_returning_is
         ]
     )
 
-    async def invoke(_, address, access, method, name, params):
-        assert (address, access, method, name) == (
-            endpoint,
-            "fixture-token",
-            "tools/call",
-            "get_jira_issue",
+    async def invoke(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == endpoint
+        assert request.headers["authorization"] == "Bearer fixture-token"
+        body = json.loads(request.content)
+        headers = {"X-Request-Id": gateway_request_id}
+        if gateway_status != 200:
+            return httpx.Response(gateway_status, text="private gateway detail", headers=headers)
+        if body["method"] == "tools/list":
+            result = {"tools": [{"name": "get_jira_issue"}]}
+        else:
+            assert body["method"] == "tools/call"
+            assert body["params"]["name"] == "get_jira_issue"
+            observed.append(body["params"]["arguments"])
+            result = next(replies)
+        return httpx.Response(
+            200, json={"jsonrpc": "2.0", "id": body["id"], "result": result}, headers=headers
         )
-        observed.append(params["arguments"])
-        return {"result": next(replies)}
 
     monkeypatch.setattr(jira, "authorized_workload", authorized)
-    monkeypatch.setattr(jira, "modern_rpc", invoke)
     payload = {"project_key": "PLAT", "issue_key": "PLAT-42", "expected_client_id": client_id}
     probe_url = route + "/test-issue"
     employee = await server.user_manager.create(
@@ -470,13 +486,48 @@ async def test_jira_issue_admin_probe_checks_employee_scope_without_returning_is
     for status in ("verified", "issue_unavailable", "unavailable"):
         outcome = await client.post(probe_url, headers=admin, json=payload)
         assert outcome.status_code == 200
-        assert outcome.json() == {"status": status}
+        expected = {"status": status, "gateway_request_id": request_id}
+        if status == "unavailable":
+            expected["diagnostic"] = "jira_upstream_unavailable"
+        assert outcome.json() == expected
     assert observed == [{"asset_id": "PLAT", "issue_key": "PLAT-42"}] * 3
     activity = bundle.audit_repo.for_target(agent_id, ("jira.binding.test_issue",), limit=10)
     assert len(activity) == 3
     assert all(
         "PLAT-42" not in row.payload and "Internal title" not in row.payload for row in activity
     )
+    assert json.loads(activity[0].payload)["gateway_request_id"] == request_id
+    discovery = route + "/test"
+    result = await client.post(discovery, headers=admin, params={"expected_client_id": "stale"})
+    assert result.status_code == 409
+    assert (await client.post(discovery, headers=admin)).json() == {
+        "status": "ready",
+        "gateway_request_id": request_id,
+    }
+    identity_status = 401
+    assert (await client.post(discovery, headers=admin)).json() == {
+        "status": "unavailable",
+        "diagnostic": "identity_rejected",
+    }
+    identity_status = 503
+    assert (await client.post(discovery, headers=admin)).json() == {
+        "status": "unavailable",
+        "diagnostic": "identity_unavailable",
+    }
+    identity_status = None
+    gateway_status = 403
+    outcome = await client.post(discovery, headers=admin)
+    assert outcome.json() == {
+        "status": "unavailable",
+        "diagnostic": "gateway_denied",
+        "gateway_request_id": request_id,
+    }
+    discovery_event = bundle.audit_repo.for_target(agent_id, ("jira.binding.test",), limit=1)[0]
+    assert json.loads(discovery_event.payload) == outcome.json()
+    gateway_status = 503
+    gateway_request_id = "untrusted header"
+    outcome = await client.post(discovery, headers=admin)
+    assert outcome.json() == {"status": "unavailable", "diagnostic": "gateway_unavailable"}
     assert (
         await client.delete(route, headers=admin, params={"client_id": client_id})
     ).status_code == 204

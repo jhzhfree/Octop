@@ -18,10 +18,12 @@ import {
   type JiraAdminConfig,
   type JiraBinding,
   type JiraProbe,
+  type JiraProbeResult,
 } from "../../../api/modules/adminJira";
 import { captureAuthSession, isCurrentAuthSession } from "../../../api/request";
 import { apiErrorMessage } from "../../../utils/apiError";
 import JiraIssueProbeModal from "./JiraIssueProbeModal";
+import JiraProbeAlert from "./JiraProbeAlert";
 
 export default function JiraPanel() {
   const { t } = useTranslation();
@@ -36,10 +38,9 @@ export default function JiraPanel() {
     agentId: string;
     clientId: string;
   }>();
-  const [probe, setProbe] = useState<{
-    agentId: string;
-    status: JiraProbe;
-  }>();
+  const [probe, setProbe] = useState<
+    JiraProbeResult<JiraProbe> & { agentId: string }
+  >();
 
   useEffect(() => {
     const abort = new AbortController();
@@ -87,7 +88,7 @@ export default function JiraPanel() {
       if (name.startsWith("test:")) {
         setProbe({
           agentId: name.slice(5),
-          status: (result as { status: JiraProbe }).status,
+          ...(result as JiraProbeResult<JiraProbe>),
         });
       } else {
         setAgentId(undefined);
@@ -196,14 +197,14 @@ export default function JiraPanel() {
           </Button>
         </Space>
         {probe && (
-          <Alert
-            style={{ marginBottom: 16 }}
-            showIcon
-            type={probe.status === "ready" ? "success" : "warning"}
-            message={t(`adminJira.probe.${probe.status}`, {
-              expert: labels.get(probe.agentId) ?? probe.agentId,
-            })}
-          />
+          <div style={{ marginBottom: 16 }}>
+            <JiraProbeAlert
+              result={probe}
+              message={t(`adminJira.probe.${probe.status}`, {
+                expert: labels.get(probe.agentId) ?? probe.agentId,
+              })}
+            />
+          </div>
         )}
         <Table<JiraBinding>
           loading={loading}
@@ -248,14 +249,17 @@ export default function JiraPanel() {
                       busyOrLoading ||
                       !data?.identity_enabled ||
                       !labels.has(row.agent_id) ||
-                      row.status !== "configured"
+                      row.status !== "configured" ||
+                      !row.client_id
                     }
                     loading={busy === "test:" + row.agent_id}
-                    onClick={() =>
-                      void action("test:" + row.agent_id, () =>
-                        adminJiraApi.test(row.agent_id),
-                      )
-                    }
+                    onClick={() => {
+                      const clientId = row.client_id;
+                      if (clientId)
+                        void action("test:" + row.agent_id, () =>
+                          adminJiraApi.test(row.agent_id, clientId),
+                        );
+                    }}
                   >
                     {t("adminJira.test")}
                   </Button>
