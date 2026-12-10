@@ -1753,6 +1753,19 @@
         "JIRA_PROJECT_DIRECTORY_UNAVAILABLE": "当前无法获取 Jira 项目权限。"
       }
     },
+    "jiraPicker": {
+      "open": "Jira 项目",
+      "refresh": "刷新项目权限",
+      "project": "选择 Jira 项目",
+      "issueNumber": "工单数字编号",
+      "listAction": "填入项目列表查询",
+      "issueAction": "填入工单查询",
+      "listDraft": "列出 Jira 项目 {{project}} 最近更新的工单。",
+      "issueDraft": "查询 Jira 项目 {{project}} 中的工单 {{issue}}。",
+      "unsupported": "当前网关未提供完整的 Jira 项目权限。",
+      "unbound": "当前专家的 Jira 绑定已不可用。",
+      "unavailable": "暂时无法读取 Jira 项目权限，请重试。"
+    },
     "toolUiDockedHint": "已移到侧栏",
     "toolUiDockedOpen": "打开侧栏",
     "loadEarlierMessages": "加载更早的消息",

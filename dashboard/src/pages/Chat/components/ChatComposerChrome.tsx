@@ -3,20 +3,28 @@ import styles from "../index.module.less";
 
 interface ChatComposerChromeProps {
   sessionUsageLabel: string | null;
+  action?: ReactNode;
 }
 
 export default function ChatComposerChrome({
   sessionUsageLabel,
+  action,
 }: ChatComposerChromeProps) {
   const { t } = useTranslation();
 
-  if (!sessionUsageLabel) {
+  if (!sessionUsageLabel && !action) {
     return null;
   }
 
   return (
     <div className={styles.runUsageBar}>
-      {t("chatUsage.sessionTotal")}: {sessionUsageLabel}
+      {sessionUsageLabel && (
+        <span>
+          {t("chatUsage.sessionTotal")}: {sessionUsageLabel}
+        </span>
+      )}
+      {action}
     </div>
   );
 }
+import type { ReactNode } from "react";

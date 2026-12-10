@@ -137,6 +137,25 @@ beforeEach(() => {
 });
 
 describe("ChatInput prefill clear-on-send", () => {
+  it("appends a selected query to the current draft without sending it", () => {
+    const onSend = vi.fn();
+    const inputRef = createRef<ChatInputHandle>();
+    render(
+      <ChatInput
+        ref={inputRef}
+        onSend={onSend}
+        onCancel={vi.fn()}
+        onNewChat={vi.fn()}
+        isStreaming={false}
+      />,
+    );
+    const textarea = screen.getByRole("textbox");
+    fireEvent.change(textarea, { target: { value: "原草稿" } });
+    act(() => inputRef.current?.appendDraftText("查询 Jira 工单 PLAT-42"));
+    expect(textarea).toHaveValue("原草稿\n\n查询 Jira 工单 PLAT-42");
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
   it("does not restore stale initialText after send (skill-card prefill path)", async () => {
     // Mirrors welcome skill/quick-card flow:
     // 1) setPrefillText fills the composer imperatively while parent initialText

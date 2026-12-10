@@ -1753,6 +1753,19 @@
         "JIRA_PROJECT_DIRECTORY_UNAVAILABLE": "Jira project grants are currently unavailable."
       }
     },
+    "jiraPicker": {
+      "open": "Jira projects",
+      "refresh": "Refresh project grants",
+      "project": "Select a Jira project",
+      "issueNumber": "Numeric issue number",
+      "listAction": "Add project list query to draft",
+      "issueAction": "Add issue lookup to draft",
+      "listDraft": "List recently updated issues in Jira project {{project}}.",
+      "issueDraft": "Look up issue {{issue}} in Jira project {{project}}.",
+      "unsupported": "The gateway did not provide complete Jira project grants.",
+      "unbound": "The Jira binding for this expert is unavailable.",
+      "unavailable": "Could not load Jira project grants. Try again."
+    },
     "toolUiDockedHint": "Moved to side panel",
     "toolUiDockedOpen": "Open side panel",
     "loadEarlierMessages": "Load earlier messages",

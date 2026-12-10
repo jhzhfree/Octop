@@ -1,5 +1,6 @@
 import { Alert, Card, List, Space, Tag, Typography } from "antd";
 import { useTranslation } from "react-i18next";
+import type { JiraProjectGrant } from "../../../api/modules/agentChat";
 import type { ToolRendererRegistration, ToolRenderProps } from "../types";
 import { DefaultToolRenderer } from "./DefaultToolRenderer";
 
@@ -22,17 +23,11 @@ interface JiraIssue {
   issue_type: string;
 }
 
-interface JiraProject {
-  project_key: string;
-  issue_lookup: boolean;
-  project_listing: boolean;
-}
-
 type JiraResult =
   | { kind: "error"; code: JiraError }
   | { kind: "issue"; issue: JiraIssue }
   | { kind: "project"; project: string; issues: JiraIssue[]; hasMore: boolean }
-  | { kind: "directory"; projects: JiraProject[] };
+  | { kind: "directory"; projects: JiraProjectGrant[] };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -48,7 +43,7 @@ function isIssue(value: unknown): value is JiraIssue {
   );
 }
 
-function isProject(value: unknown): value is JiraProject {
+function isProject(value: unknown): value is JiraProjectGrant {
   return (
     isRecord(value) &&
     typeof value.project_key === "string" &&

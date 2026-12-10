@@ -732,6 +732,82 @@ async def test_jira_project_admin_probe_verifies_list_without_disclosing_issues(
     assert len(observed) == len(cases)
 
 
+async def test_employee_jira_picker_reads_only_its_private_experts_grants(
+    identity_client, monkeypatch
+):
+    from octop.infra.enterprise_assistant import jira
+
+    client, admin, _, server = identity_client
+    employee = await server.user_manager.create(
+        username="jira-picker", password="TestPass12", role="user"
+    )
+    owner = await auth_header(client, username=employee.username)
+    agent_id = "private-jira"
+    server.services.repos.agent_repo.create(agent_id=agent_id, user_id=employee.id, name="Jira")
+    base = f"/api/agents/{agent_id}/chat"
+    path = base + "/jira-projects"
+    assert (await client.get(path, headers=admin)).status_code == 404
+    missing = await client.get(path, headers=owner)
+    assert missing.json() == {"status": "unbound", "projects": []}
+
+    admin_base = "/api/admin/jira"
+    endpoint = "https://mcp.example/mcp/acme/jira/modern"
+    assert (
+        await client.put(admin_base, headers=admin, json={"endpoint": endpoint})
+    ).status_code == 204
+    binding = await client.put(f"{admin_base}/bindings/{agent_id}", headers=admin, json={})
+    assert binding.status_code == 200
+    bound_id = binding.json()["client_id"]
+    welcome = await client.get(base + "/welcome", headers=owner)
+    assert welcome.status_code == 200 and welcome.json()["jira_configured"] is True
+
+    metadata = {
+        "io.enterprisemcp/invocationGranted": True,
+        "io.enterprisemcp/jiraProjectGrants": ["PLAT"],
+    }
+    calls = 0
+
+    async def rpc(_, agent, employee_id, method, name, params, *, expected_client_id):
+        nonlocal calls
+        calls += 1
+        assert (agent, employee_id, method, name, expected_client_id) == (
+            agent_id,
+            employee.id,
+            "tools/list",
+            None,
+            bound_id,
+        )
+        assert params["_meta"] == {"io.enterprisemcp/includeJiraProjectGrants": True}
+        return {
+            "result": {
+                "tools": [
+                    {
+                        "name": "list_jira_issues",
+                        "annotations": {"readOnlyHint": True},
+                        "_meta": metadata,
+                    }
+                ]
+            }
+        }, None
+
+    monkeypatch.setattr(jira, "jira_rpc", rpc)
+    assert (await client.get(path, headers=admin)).status_code == 404
+    directory = await client.get(path, headers=owner)
+    assert directory.headers["cache-control"] == "no-store"
+    assert directory.json() == {
+        "status": "ready",
+        "projects": [{"project_key": "PLAT", "issue_lookup": False, "project_listing": True}],
+    }
+    metadata["io.enterprisemcp/invocationGranted"] = False
+    assert (await client.get(path, headers=owner)).json() == {"status": "ready", "projects": []}
+    metadata.clear()
+    assert (await client.get(path, headers=owner)).json() == {
+        "status": "unsupported",
+        "projects": [],
+    }
+    assert calls == 3
+
+
 async def test_jira_probe_history_pages_and_projects_only_acceptance_metadata(identity_client):
     client, admin, agent_id, server = identity_client
     base = "/api/admin/jira"

@@ -25,6 +25,8 @@ from octop.infra.agents.experts.catalog import (
 from octop.infra.agents.settings.profile import welcome_from_row
 from octop.infra.agents.teams import is_team_agent
 from octop.infra.agents.teams.welcome import team_host_welcome_payload
+from octop.infra.enterprise_assistant.jira import jira_binding_client_id
+from octop.infra.enterprise_assistant.jira_config import private_expert
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.gateway.hitl.coordinator import (
     HitlChannelCoordinator,
@@ -101,7 +103,15 @@ async def get_chat_welcome(
         catalog=catalog,
         row=row,
     )
-    return {**payload, "task_examples": task_examples}
+    repos = server.services.repos if server.services is not None else None
+    jira_configured = bool(
+        repos is not None
+        and row is not None
+        and row.user_id == user.id
+        and private_expert(repos, agent_id) is not None
+        and jira_binding_client_id(repos, agent_id) is not None
+    )
+    return {**payload, "task_examples": task_examples, "jira_configured": jira_configured}
 
 
 async def iter_dashboard_hitl_resume_sse(

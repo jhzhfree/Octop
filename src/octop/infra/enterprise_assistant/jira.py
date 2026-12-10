@@ -244,7 +244,7 @@ def _project_grants(tools: dict[str, _DiscoveredTool]) -> list[JiraProjectGrant]
         for name, tool in tools.items()
         if tool.status in ("available", "legacy_discovery")
     }
-    if not usable or None in usable.values():
+    if None in usable.values():
         return None
     lookup = frozenset(usable.get(_TOOL) or ())
     listing = frozenset(usable.get(_LIST_TOOL) or ())
@@ -264,7 +264,7 @@ async def discover_jira_read_tools(
         allowed = {
             name for name, tool in found.items() if tool.status in ("available", "legacy_discovery")
         }
-        if _project_grants(found) is not None:
+        if allowed and _project_grants(found) is not None:
             allowed.add(_PROJECTS_TOOL)
         return frozenset(allowed)
     except (JiraAccessDenied, JiraConfigConflict, JiraCallFailure):
@@ -277,6 +277,20 @@ def jira_binding_client_id(repos: RepoBundle, agent_id: str) -> str | None:
         return profile.client_id if profile is not None else None
     except _JIRA_ERRORS:
         return None
+
+
+async def read_jira_project_directory(
+    repos: RepoBundle, agent_id: str, employee_id: int
+) -> list[JiraProjectGrant] | None:
+    """Read the current grants using this employee and the active Jira registration."""
+    client_id = jira_binding_client_id(repos, agent_id)
+    if client_id is None:
+        raise JiraAccessDenied()
+    async with asyncio.timeout(JIRA_DISCOVERY_TIMEOUT):
+        found, _ = await _discover_jira_tools(
+            repos, agent_id, employee_id, client_id, _REMOTE_TOOLS, include_projects=True
+        )
+    return _project_grants(found)
 
 
 async def probe_jira(
@@ -514,20 +528,10 @@ def build_jira_tools(repos: RepoBundle, agent_id: str) -> list[StructuredTool]:
     async def list_jira_projects() -> dict[str, Any]:
         """List the Jira project keys available to this employee and their issue lookup and project listing grants."""
         employee_id = jira_employee_for_call(repos, agent_id)
-        client_id = jira_binding_client_id(repos, agent_id)
-        if employee_id is None or client_id is None:
+        if employee_id is None:
             return {"error": "JIRA_ACCESS_DENIED"}
         try:
-            async with asyncio.timeout(JIRA_DISCOVERY_TIMEOUT):
-                found, _ = await _discover_jira_tools(
-                    repos,
-                    agent_id,
-                    employee_id,
-                    client_id,
-                    _REMOTE_TOOLS,
-                    include_projects=True,
-                )
-            grants = _project_grants(found)
+            grants = await read_jira_project_directory(repos, agent_id, employee_id)
             return (
                 {"projects": grants}
                 if grants is not None

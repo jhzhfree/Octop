@@ -64,6 +64,7 @@ import styles from "../index.module.less";
 /** Imperative handle exposed via ref for programmatic text injection. */
 export interface ChatInputHandle {
   setPrefillText: (text: string) => void;
+  appendDraftText: (text: string) => void;
   setPrefillComposer: (text: string, attachments?: ChatAttachment[]) => void;
   focusComposer: () => void;
 }
@@ -286,23 +287,31 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       handleDrop,
     } = useChatAttachments(agentId);
 
+    const focusComposer = useCallback(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    }, []);
+
     // Expose an imperative handle so the parent can push a new prefill without
     // triggering a prop change that would cause a re-render cascade.
     useImperativeHandle(
       ref,
       () => ({
+        appendDraftText: (draft: string) => {
+          userHasEditedRef.current = true;
+          setText((current) =>
+            current.trim() ? `${current.trimEnd()}\n\n${draft}` : draft,
+          );
+          setTimeout(focusComposer, 50);
+        },
         setPrefillText: (newText: string) => {
           userHasEditedRef.current = false;
           ignoreInitialTextRef.current = null;
           prevInitialTextRef.current = newText;
           setText(newText);
-          setTimeout(() => {
-            const el = textareaRef.current;
-            if (el) {
-              el.focus();
-              el.setSelectionRange(el.value.length, el.value.length);
-            }
-          }, 50);
+          setTimeout(focusComposer, 50);
         },
         setPrefillComposer: (
           newText: string,
@@ -319,22 +328,11 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           } else {
             clearAttachments();
           }
-          setTimeout(() => {
-            const el = textareaRef.current;
-            if (el) {
-              el.focus();
-              el.setSelectionRange(el.value.length, el.value.length);
-            }
-          }, 50);
+          setTimeout(focusComposer, 50);
         },
-        focusComposer: () => {
-          const el = textareaRef.current;
-          if (!el) return;
-          el.focus();
-          el.setSelectionRange(el.value.length, el.value.length);
-        },
+        focusComposer,
       }),
-      [clearAttachments, restoreAttachments],
+      [clearAttachments, focusComposer, restoreAttachments],
     );
 
     // When the parent passes a non-empty initialText after mount (e.g. navigated

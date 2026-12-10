@@ -94,6 +94,7 @@ import ChatSidebarPanel from "./components/ChatSidebarPanel";
 import ChatTitleBar from "./components/ChatTitleBar";
 import TeamChatBadge from "./components/TeamChatBadge";
 import ChatComposerChrome from "./components/ChatComposerChrome";
+import JiraProjectPicker from "./components/JiraProjectPicker";
 import AskQuestionCard from "./components/AskQuestionCard";
 import {
   findAutoResumableApproval,
@@ -262,8 +263,11 @@ function ChatPageInner() {
     void refreshAgents({ silent: true });
   }, [refreshAgents]);
 
-  const { quickCards: expertQuickCards, welcomeSuffix } =
-    useExpertChatWelcome(activeAgent);
+  const {
+    quickCards: expertQuickCards,
+    welcomeSuffix,
+    jiraConfigured,
+  } = useExpertChatWelcome(activeAgent);
   const { skills: chatSkills } = useSkills(
     chatSkillCatalogAgentId(resolvedAgentId, agentChatReady, agentsLoading),
   );
@@ -1684,7 +1688,24 @@ function ChatPageInner() {
                 </div>
               )}
 
-            <ChatComposerChrome sessionUsageLabel={sessionUsageLabel} />
+            <ChatComposerChrome
+              sessionUsageLabel={sessionUsageLabel}
+              action={
+                jiraConfigured &&
+                resolvedAgentId &&
+                !isTeamChat &&
+                !sharedExpertViewer ? (
+                  <JiraProjectPicker
+                    key={`${resolvedAgentId}:${activeThreadId ?? ""}`}
+                    agentId={resolvedAgentId}
+                    onDraft={(draft) =>
+                      chatInputRef.current?.appendDraftText(draft)
+                    }
+                    disabled={!agentChatReady || memoryMaintBlocking}
+                  />
+                ) : undefined
+              }
+            />
             {pendingAsk ? (
               <div className={styles.askQuestionDock}>
                 <div className={styles.askQuestionDockInner}>
