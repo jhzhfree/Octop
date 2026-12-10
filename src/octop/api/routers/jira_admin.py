@@ -16,6 +16,7 @@ from octop.infra.enterprise_assistant.jira import (
     JiraIssueProbeStatus,
     JiraProbeStatus,
     JiraProjectProbeStatus,
+    JiraToolPermissions,
     probe_jira,
     probe_jira_issue,
     probe_jira_project,
@@ -85,6 +86,7 @@ class ProbeDetails(BaseModel):
 
 class ProbeView(ProbeDetails):
     status: JiraProbeStatus
+    tools: JiraToolPermissions | None = None
 
 
 class ProjectProbeRequest(BaseModel):
@@ -240,22 +242,27 @@ def mount_jira_admin(
     @settings_router.post(
         "/bindings/{agent_id}/test",
         summary="Test Jira tool discovery as the bound expert",
+        description="With include_tools, reports discovery and invocation grants for both Jira tools.",
         response_model_exclude_none=True,
     )
     async def test_binding(
         agent_id: str,
         expected_client_id: str | None = Query(default=None, max_length=42),
+        include_tools: bool = Query(default=False),
         user: User = Depends(_admin),
     ) -> ProbeView:
         bundle, owner_id = probe_owner(agent_id)
         try:
-            result = await probe_jira(bundle, agent_id, owner_id, expected_client_id)
+            result = await probe_jira(
+                bundle, agent_id, owner_id, expected_client_id, include_tools=include_tools
+            )
         except JiraConfigConflict as exc:
             raise HTTPException(409, "Jira binding changed. Reload and retry.") from exc
         response = ProbeView(
             status=result.status,
             diagnostic=result.diagnostic,
             gateway_request_id=result.gateway_request_id,
+            tools=result.tools,
         )
         bundle.audit_repo.user_event(
             user.username,

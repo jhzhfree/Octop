@@ -17,8 +17,7 @@ import {
   adminJiraApi,
   type JiraAdminConfig,
   type JiraBinding,
-  type JiraProbe,
-  type JiraProbeResult,
+  type JiraConnectionProbe,
 } from "../../../api/modules/adminJira";
 import { captureAuthSession, isCurrentAuthSession } from "../../../api/request";
 import { apiErrorMessage } from "../../../utils/apiError";
@@ -42,7 +41,7 @@ export default function JiraPanel() {
     kind: "issue" | "project";
   }>();
   const [probe, setProbe] = useState<
-    JiraProbeResult<JiraProbe> & { agentId: string }
+    JiraConnectionProbe & { agentId: string }
   >();
 
   useEffect(() => {
@@ -90,7 +89,7 @@ export default function JiraPanel() {
       if (name.startsWith("test:")) {
         setProbe({
           agentId: name.slice(5),
-          ...(result as JiraProbeResult<JiraProbe>),
+          ...(result as JiraConnectionProbe),
         });
       } else {
         setAgentId(undefined);
@@ -203,6 +202,7 @@ export default function JiraPanel() {
           <div style={{ marginBottom: 16 }}>
             <JiraProbeAlert
               result={probe}
+              tools={probe.tools}
               message={t(`adminJira.probe.${probe.status}`, {
                 expert: labels.get(probe.agentId) ?? probe.agentId,
               })}

@@ -5680,9 +5680,24 @@
         "unknown": "此记录未保留结果"
       }
     },
+    "toolPermissions": {
+      "label": "Jira 工具权限",
+      "tool": {
+        "get_jira_issue": "单工单查询",
+        "list_jira_issues": "项目列表"
+      },
+      "status": {
+        "available": "已授予调用权限",
+        "discover_only": "仅有发现权限",
+        "not_discovered": "未发现",
+        "legacy_discovery": "已发现，网关未报告调用授权",
+        "not_read_only": "未标记为只读",
+        "invalid_metadata": "调用授权信息无效"
+      }
+    },
     "probe": {
-      "ready": "{{expert}} 已连接，能够发现 Jira 查询工具。",
-      "missing_tool": "{{expert}} 已连接，但查不到 Jira 查询工具。请核对发布和发现授权。",
+      "ready": "{{expert}} 已连接，已取得 Jira 工具列表。",
+      "missing_tool": "{{expert}} 已连接，当前未发现 Jira 查询工具。请核对发布和发现授权。",
       "unavailable": "{{expert}} 连接未通过。请核对服务地址、证书、专家身份和网关授权。",
       "unbound": "{{expert}} 的绑定不可用。请核对当前配置。"
     }

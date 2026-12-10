@@ -137,6 +137,15 @@ async def test_chat_rediscovers_per_turn_and_blocks_a_hidden_jira_tool(tmp_path,
     assert model.offered[-1] == {"unrelated"}
     assert calls == [None, "next", None]
 
+    report = await jira.probe_jira(repos, "expert", 19, CLIENT, include_tools=True)
+    assert report.status == "ready"
+    assert report.tools == jira.JiraToolPermissions("not_discovered", "legacy_discovery")
+
+    names.clear()
+    report = await jira.probe_jira(repos, "expert", 19, CLIENT, include_tools=True)
+    assert report.status == "missing_tool"
+    assert report.tools == jira.JiraToolPermissions("not_discovered", "not_discovered")
+
 
 async def test_jira_tool_uses_bound_identity_and_filters_result(tmp_path, monkeypatch):
     monkeypatch.setenv("OCTOP_JIRA_MCP_ENDPOINT", MCP)

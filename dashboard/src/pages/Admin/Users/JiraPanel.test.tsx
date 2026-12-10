@@ -44,7 +44,10 @@ it("saves a gateway, binds a private expert, and tests the bound identity", asyn
     ];
     return state.bindings[0];
   });
-  test.mockResolvedValue({ status: "ready" });
+  test.mockResolvedValue({
+    status: "ready",
+    tools: { get_jira_issue: "available", list_jira_issues: "discover_only" },
+  });
 
   render(<JiraPanel />);
   const input = await screen.findByLabelText("adminJira.endpoint");
@@ -64,7 +67,19 @@ it("saves a gateway, binds a private expert, and tests the bound identity", asyn
 
   fireEvent.click(screen.getByRole("button", { name: "adminJira.test" }));
   expect(await screen.findByText("adminJira.probe.ready")).toBeVisible();
-  expect(test).toHaveBeenCalledWith("expert-1");
+  expect(test).toHaveBeenCalledWith("expert-1", "octop-managed");
+  expect(
+    screen.getByText("adminJira.toolPermissions.tool.get_jira_issue"),
+  ).toBeVisible();
+  expect(
+    screen.getByText("adminJira.toolPermissions.status.available"),
+  ).toBeVisible();
+  expect(
+    screen.getByText("adminJira.toolPermissions.tool.list_jira_issues"),
+  ).toBeVisible();
+  expect(
+    screen.getByText("adminJira.toolPermissions.status.discover_only"),
+  ).toBeVisible();
 
   testIssue.mockResolvedValue({ status: "verified" });
   fireEvent.click(

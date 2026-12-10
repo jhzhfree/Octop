@@ -37,6 +37,23 @@ export type JiraProbeResult<Status extends JiraProbeStatus> = {
   gateway_request_id?: string;
 };
 
+export type JiraToolStatus =
+  | "available"
+  | "discover_only"
+  | "not_discovered"
+  | "legacy_discovery"
+  | "not_read_only"
+  | "invalid_metadata";
+
+export type JiraToolPermissions = Record<
+  "get_jira_issue" | "list_jira_issues",
+  JiraToolStatus
+>;
+
+export type JiraConnectionProbe = JiraProbeResult<JiraProbe> & {
+  tools?: JiraToolPermissions;
+};
+
 type JiraProbeHistoryEntry = {
   id: string;
   created_at: number;
@@ -45,6 +62,7 @@ type JiraProbeHistoryEntry = {
   status: JiraProbeStatus | "unknown";
   diagnostic: JiraDiagnostic | null;
   gateway_request_id: string | null;
+  tools?: JiraToolPermissions | null;
 };
 
 export type JiraProbeHistory = {
@@ -95,9 +113,9 @@ export const adminJiraApi = {
       { method: "POST", body: JSON.stringify(values) },
     ),
   test: (agentId: string, clientId: string) =>
-    request<JiraProbeResult<JiraProbe>>(
+    request<JiraConnectionProbe>(
       bindingPath(agentId) +
-        "/test?expected_client_id=" +
+        "/test?include_tools=true&expected_client_id=" +
         encodeURIComponent(clientId),
       { method: "POST" },
     ),

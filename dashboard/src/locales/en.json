@@ -5680,9 +5680,24 @@
         "unknown": "Result unavailable in this record"
       }
     },
+    "toolPermissions": {
+      "label": "Jira tool permissions",
+      "tool": {
+        "get_jira_issue": "Single-issue lookup",
+        "list_jira_issues": "Project issue list"
+      },
+      "status": {
+        "available": "Invocation granted",
+        "discover_only": "Discovery only",
+        "not_discovered": "Not discovered",
+        "legacy_discovery": "Discovered, invocation grant unreported",
+        "not_read_only": "Read-only flag missing",
+        "invalid_metadata": "Invalid invocation grant metadata"
+      }
+    },
     "probe": {
-      "ready": "{{expert}} connected and can discover the Jira tool.",
-      "missing_tool": "{{expert}} connected, but the Jira tool is missing. Check publication and discovery permissions.",
+      "ready": "{{expert}} connected and received the Jira tool list.",
+      "missing_tool": "{{expert}} connected and discovered no Jira query tools. Check publication and discovery permissions.",
       "unavailable": "{{expert}} could not connect. Check the service URL, TLS certificate, expert identity, and gateway permissions.",
       "unbound": "{{expert}} has no usable Jira binding. Review the configuration."
     }

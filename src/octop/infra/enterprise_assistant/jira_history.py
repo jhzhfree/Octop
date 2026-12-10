@@ -13,6 +13,8 @@ from .jira import (
     JiraIssueProbeStatus,
     JiraProbeStatus,
     JiraProjectProbeStatus,
+    JiraToolPermissions,
+    JiraToolStatus,
     valid_gateway_request_id,
 )
 
@@ -35,6 +37,7 @@ _STATUSES = {
     "project": get_args(JiraProjectProbeStatus),
 }
 _DIAGNOSTICS = get_args(JiraDiagnostic)
+_TOOL_STATUSES = get_args(JiraToolStatus)
 
 
 @dataclass(frozen=True)
@@ -46,6 +49,7 @@ class JiraProbeHistoryEntry:
     status: JiraHistoryStatus
     diagnostic: JiraDiagnostic | None
     gateway_request_id: str | None
+    tools: JiraToolPermissions | None = None
 
 
 @dataclass(frozen=True)
@@ -72,6 +76,17 @@ def _history_entry(row: AuditRow) -> JiraProbeHistoryEntry:
     status = payload.get("status")
     diagnostic = payload.get("diagnostic")
     request_id = payload.get("gateway_request_id")
+    tools = None
+    recorded_tools = payload.get("tools")
+    if (
+        kind == "connection"
+        and status in ("ready", "missing_tool")
+        and isinstance(recorded_tools, dict)
+    ):
+        issue = recorded_tools.get("get_jira_issue")
+        project = recorded_tools.get("list_jira_issues")
+        if issue in _TOOL_STATUSES and project in _TOOL_STATUSES:
+            tools = JiraToolPermissions(cast(JiraToolStatus, issue), cast(JiraToolStatus, project))
     return JiraProbeHistoryEntry(
         id=str(row.id),
         created_at=row.ts,
@@ -80,4 +95,5 @@ def _history_entry(row: AuditRow) -> JiraProbeHistoryEntry:
         status=cast(JiraHistoryStatus, status) if status in _STATUSES[kind] else "unknown",
         diagnostic=cast(JiraDiagnostic, diagnostic) if diagnostic in _DIAGNOSTICS else None,
         gateway_request_id=request_id if valid_gateway_request_id(request_id) else None,
+        tools=tools,
     )

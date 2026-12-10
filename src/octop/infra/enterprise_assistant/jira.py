@@ -55,6 +55,20 @@ JiraDiagnostic = Literal[
     "gateway_unavailable",
     "jira_upstream_unavailable",
 ]
+JiraToolStatus = Literal[
+    "available",
+    "discover_only",
+    "not_discovered",
+    "legacy_discovery",
+    "not_read_only",
+    "invalid_metadata",
+]
+
+
+@dataclass(frozen=True)
+class JiraToolPermissions:
+    get_jira_issue: JiraToolStatus
+    list_jira_issues: JiraToolStatus
 
 
 @dataclass(frozen=True)
@@ -62,6 +76,11 @@ class JiraProbeResult[Status: str]:
     status: Status
     diagnostic: JiraDiagnostic | None = None
     gateway_request_id: str | None = None
+
+
+@dataclass(frozen=True)
+class JiraConnectionProbe(JiraProbeResult[JiraProbeStatus]):
+    tools: JiraToolPermissions | None = None
 
 
 class JiraCallFailure(GatewayUnavailable):
@@ -137,14 +156,19 @@ async def jira_rpc(
         raise JiraCallFailure("identity_rejected" if rejected else "identity_unavailable") from exc
 
 
-def _available_read_tool(tool: dict[str, Any]) -> bool:
+def _tool_status(tool: dict[str, Any]) -> JiraToolStatus:
     annotations = tool.get("annotations")
     if not isinstance(annotations, dict) or annotations.get("readOnlyHint") is not True:
-        return False
+        return "not_read_only"
     metadata = tool.get("_meta")
-    return metadata is None or (
-        isinstance(metadata, dict) and metadata.get(_INVOCATION_GRANT, True) is True
-    )
+    if metadata is None or (isinstance(metadata, dict) and _INVOCATION_GRANT not in metadata):
+        return "legacy_discovery"
+    grant = metadata.get(_INVOCATION_GRANT) if isinstance(metadata, dict) else None
+    if grant is True:
+        return "available"
+    if grant is False:
+        return "discover_only"
+    return "invalid_metadata"
 
 
 async def _discover_jira_tools(
@@ -153,12 +177,10 @@ async def _discover_jira_tools(
     employee_id: int,
     expected_client_id: str | None,
     wanted: frozenset[str],
-    *,
-    invocable_only: bool = False,
-) -> tuple[frozenset[str], str | None]:
+) -> tuple[dict[str, JiraToolStatus], str | None]:
     params: dict[str, Any] = {}
     seen: set[str] = set()
-    found: set[str] = set()
+    found: dict[str, JiraToolStatus] = {}
     while True:
         reply, request_id = await jira_rpc(
             repos,
@@ -174,15 +196,11 @@ async def _discover_jira_tools(
             raise JiraCallFailure("gateway_unavailable", request_id)
         for tool in tools:
             name = tool.get("name") if isinstance(tool, dict) else None
-            if (
-                isinstance(name, str)
-                and name in wanted
-                and (not invocable_only or _available_read_tool(tool))
-            ):
-                found.add(name)
+            if isinstance(name, str) and name in wanted:
+                found[name] = _tool_status(tool)
         cursor = data.get("nextCursor")
-        if found == wanted or cursor is None:
-            return frozenset(found), request_id
+        if found.keys() == wanted or cursor is None:
+            return found, request_id
         if not isinstance(cursor, str) or not cursor or cursor in seen or len(seen) >= 20:
             raise JiraCallFailure("gateway_unavailable", request_id)
         seen.add(cursor)
@@ -193,10 +211,12 @@ async def discover_jira_read_tools(
     repos: RepoBundle, agent_id: str, employee_id: int, client_id: str
 ) -> frozenset[str]:
     try:
-        names, _ = await _discover_jira_tools(
-            repos, agent_id, employee_id, client_id, JIRA_TOOL_NAMES, invocable_only=True
+        found, _ = await _discover_jira_tools(
+            repos, agent_id, employee_id, client_id, JIRA_TOOL_NAMES
         )
-        return names
+        return frozenset(
+            name for name, status in found.items() if status in ("available", "legacy_discovery")
+        )
     except (JiraAccessDenied, JiraConfigConflict, JiraCallFailure):
         return frozenset()
 
@@ -210,17 +230,36 @@ def jira_binding_client_id(repos: RepoBundle, agent_id: str) -> str | None:
 
 
 async def probe_jira(
-    repos: RepoBundle, agent_id: str, employee_id: int, expected_client_id: str | None
-) -> JiraProbeResult[JiraProbeStatus]:
+    repos: RepoBundle,
+    agent_id: str,
+    employee_id: int,
+    expected_client_id: str | None,
+    *,
+    include_tools: bool = False,
+) -> JiraConnectionProbe:
     try:
-        names, request_id = await _discover_jira_tools(
-            repos, agent_id, employee_id, expected_client_id, frozenset({_TOOL})
+        found, request_id = await _discover_jira_tools(
+            repos,
+            agent_id,
+            employee_id,
+            expected_client_id,
+            JIRA_TOOL_NAMES if include_tools else frozenset({_TOOL}),
         )
-        return JiraProbeResult("ready" if names else "missing_tool", gateway_request_id=request_id)
+        tools = (
+            JiraToolPermissions(
+                get_jira_issue=found.get(_TOOL, "not_discovered"),
+                list_jira_issues=found.get(_LIST_TOOL, "not_discovered"),
+            )
+            if include_tools
+            else None
+        )
+        return JiraConnectionProbe(
+            "ready" if found else "missing_tool", gateway_request_id=request_id, tools=tools
+        )
     except JiraAccessDenied:
-        return JiraProbeResult("unbound")
+        return JiraConnectionProbe("unbound")
     except JiraCallFailure as exc:
-        return JiraProbeResult("unavailable", exc.diagnostic, exc.request_id)
+        return JiraConnectionProbe("unavailable", exc.diagnostic, exc.request_id)
 
 
 def _result_data(reply: dict[str, Any], request_id: str | None) -> dict[str, Any] | None:

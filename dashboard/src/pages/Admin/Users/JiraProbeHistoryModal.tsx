@@ -9,6 +9,7 @@ import { captureAuthSession, isCurrentAuthSession } from "../../../api/request";
 import { useServerTimezone } from "../../../hooks/useServerTimezone";
 import { apiErrorMessage } from "../../../utils/apiError";
 import { formatServerDateTime } from "../../../utils/formatMessageTime";
+import JiraToolPermissionList from "./JiraToolPermissionList";
 
 export default function JiraProbeHistoryModal({
   agentId,
@@ -104,6 +105,7 @@ export default function JiraProbeHistoryModal({
                     {t(`adminJira.diagnostic.${entry.diagnostic}`)}
                   </Typography.Text>
                 )}
+                {entry.tools && <JiraToolPermissionList tools={entry.tools} />}
                 {entry.gateway_request_id && (
                   <div>
                     {t("adminJira.gatewayRequestId")}{" "}

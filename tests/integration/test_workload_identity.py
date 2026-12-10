@@ -456,7 +456,28 @@ async def test_jira_issue_admin_probe_checks_employee_scope_without_returning_is
         if gateway_status != 200:
             return httpx.Response(gateway_status, text="private gateway detail", headers=headers)
         if body["method"] == "tools/list":
-            result = {"tools": [{"name": "get_jira_issue"}]}
+            grant_key = "io.enterprisemcp/invocationGranted"
+            if body["params"].get("cursor") == "next-page":
+                result = {
+                    "tools": [
+                        {
+                            "name": "list_jira_issues",
+                            "annotations": {"readOnlyHint": True},
+                            "_meta": {grant_key: False},
+                        }
+                    ]
+                }
+            else:
+                result = {
+                    "tools": [
+                        {
+                            "name": "get_jira_issue",
+                            "annotations": {"readOnlyHint": True},
+                            "_meta": {grant_key: True, "private": "raw gateway metadata"},
+                        }
+                    ],
+                    "nextCursor": "next-page",
+                }
         else:
             assert body["method"] == "tools/call"
             assert body["params"]["name"] == "get_jira_issue"
@@ -504,6 +525,22 @@ async def test_jira_issue_admin_probe_checks_employee_scope_without_returning_is
         "status": "ready",
         "gateway_request_id": request_id,
     }
+    connection = await client.post(
+        discovery, headers=admin, params={"expected_client_id": client_id, "include_tools": True}
+    )
+    assert connection.status_code == 200
+    permissions = {"get_jira_issue": "available", "list_jira_issues": "discover_only"}
+    assert connection.json() == {
+        "status": "ready",
+        "gateway_request_id": request_id,
+        "tools": permissions,
+    }
+    history = await client.get(route + "/test-history", headers=admin)
+    assert history.json()["items"][0]["tools"] == permissions
+    assert history.json()["items"][1]["tools"] is None
+    assert await jira.discover_jira_read_tools(bundle, agent_id, owner_id, client_id) == {
+        "get_jira_issue"
+    }
     identity_status = 401
     assert (await client.post(discovery, headers=admin)).json() == {
         "status": "unavailable",
@@ -516,7 +553,7 @@ async def test_jira_issue_admin_probe_checks_employee_scope_without_returning_is
     }
     identity_status = None
     gateway_status = 403
-    outcome = await client.post(discovery, headers=admin)
+    outcome = await client.post(discovery, headers=admin, params={"include_tools": True})
     assert outcome.json() == {
         "status": "unavailable",
         "diagnostic": "gateway_denied",
@@ -532,6 +569,9 @@ async def test_jira_issue_admin_probe_checks_employee_scope_without_returning_is
         await client.delete(route, headers=admin, params={"client_id": client_id})
     ).status_code == 204
     assert (await client.post(probe_url, headers=admin, json=payload)).json() == {
+        "status": "unbound"
+    }
+    assert (await client.post(discovery, headers=admin, params={"include_tools": True})).json() == {
         "status": "unbound"
     }
 
@@ -684,6 +724,7 @@ async def test_jira_probe_history_pages_and_projects_only_acceptance_metadata(id
                 "diagnostic": "jira_upstream_unavailable",
                 "gateway_request_id": request_id,
                 "issues": [{"issue_key": "PLAT-42", "summary": "Internal title"}],
+                "tools": {"get_jira_issue": "available", "list_jira_issues": "discover_only"},
             }
         ),
     )
@@ -712,10 +753,19 @@ async def test_jira_probe_history_pages_and_projects_only_acceptance_metadata(id
         "status": "unavailable",
         "diagnostic": "jira_upstream_unavailable",
         "gateway_request_id": request_id,
+        "tools": None,
     }
 
     audit.user_event(
-        "new-operator", "jira.binding.test", target=agent_id, payload='{"status":"ready"}'
+        "new-operator",
+        "jira.binding.test",
+        target=agent_id,
+        payload=json.dumps(
+            {
+                "status": "ready",
+                "tools": {"get_jira_issue": "available", "list_jira_issues": "Internal title"},
+            }
+        ),
     )
     older = await client.get(
         path, headers=admin, params={"limit": 2, "before": latest["next_before"]}
@@ -734,6 +784,7 @@ async def test_jira_probe_history_pages_and_projects_only_acceptance_metadata(id
         await client.delete(route, headers=admin, params={"client_id": client_id})
     ).status_code == 204
     history = await client.get(path, headers=admin)
+    assert history.json()["items"][0]["tools"] is None
     assert [row["actor"] for row in history.json()["items"]] == [
         "new-operator",
         "project-operator",
