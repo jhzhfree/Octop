@@ -1737,6 +1737,19 @@
     "dockToolUiTitle": "插件工具",
     "dockToolUiMissing": "该工具结果已不在当前对话中。",
     "openToolUiInDock": "在侧栏打开",
+    "jiraResult": {
+      "issue": "Jira 工单查询",
+      "project": "Jira 项目工单列表",
+      "projectTitle": "{{project}} 最近更新的 Jira 工单",
+      "empty": "本次查询没有返回工单。",
+      "more": "Jira 中还有更多工单。",
+      "errors": {
+        "JIRA_ACCESS_DENIED": "当前会话无法使用此 Jira 工具。",
+        "JIRA_ISSUE_UNAVAILABLE": "无法读取工单，请核对工单编号和项目权限。",
+        "JIRA_PROJECT_UNAVAILABLE": "无法列出项目工单，请核对项目键和访问权限。",
+        "JIRA_GATEWAY_UNAVAILABLE": "Jira 查询暂时无法完成，请稍后重试。"
+      }
+    },
     "toolUiDockedHint": "已移到侧栏",
     "toolUiDockedOpen": "打开侧栏",
     "loadEarlierMessages": "加载更早的消息",

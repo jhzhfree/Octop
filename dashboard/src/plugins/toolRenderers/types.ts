@@ -50,6 +50,8 @@ export interface ToolRendererRegistration {
   pluginId: string;
   /** Tool names this renderer handles when ``octop_ui`` is absent. */
   tools?: string[];
+  /** Built-in renderers can pin completed results they recognize. */
+  pinResult?: (toolName: string, result: unknown) => boolean;
   component: ComponentType<ToolRenderProps>;
 }
 

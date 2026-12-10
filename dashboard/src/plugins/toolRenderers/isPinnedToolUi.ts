@@ -32,7 +32,9 @@ export function isPinnedToolUiMessage(message: ChatMessage): boolean {
     pluginId,
     parsed,
   });
-  return reg != null && reg.id !== "default" && reg.pluginId !== "builtin";
+  if (reg == null || reg.id === "default") return false;
+  if (reg.pluginId !== "builtin") return true;
+  return reg.pinResult?.(toolData.name ?? "", parsed.raw) ?? false;
 }
 
 /** Split rich-UI tools out of the foldable process summary. */

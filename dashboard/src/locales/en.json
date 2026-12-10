@@ -1737,6 +1737,19 @@
     "dockToolUiTitle": "Plugin tool",
     "dockToolUiMissing": "Tool result is no longer available in this conversation.",
     "openToolUiInDock": "Open in side panel",
+    "jiraResult": {
+      "issue": "Jira issue lookup",
+      "project": "Jira project issue list",
+      "projectTitle": "Recently updated Jira issues in {{project}}",
+      "empty": "This query returned no issues.",
+      "more": "More issues are available in Jira.",
+      "errors": {
+        "JIRA_ACCESS_DENIED": "This Jira tool is unavailable in your current conversation.",
+        "JIRA_ISSUE_UNAVAILABLE": "Could not read the issue. Check the issue key and your project access.",
+        "JIRA_PROJECT_UNAVAILABLE": "Could not list project issues. Check the project key and your access.",
+        "JIRA_GATEWAY_UNAVAILABLE": "The Jira query could not complete. Try again later."
+      }
+    },
     "toolUiDockedHint": "Moved to side panel",
     "toolUiDockedOpen": "Open side panel",
     "loadEarlierMessages": "Load earlier messages",

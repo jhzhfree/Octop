@@ -1,6 +1,7 @@
 import * as React from "react";
 import * as ReactJSX from "react/jsx-runtime";
 import { DefaultToolRenderer } from "./builtin/DefaultToolRenderer";
+import { jiraToolRenderer } from "./builtin/JiraToolRenderer";
 import { builtinPluginHost } from "./host";
 import { registerToolRenderer } from "./registry";
 
@@ -20,7 +21,7 @@ function exposeReactGlobals(): void {
   window.__OCTOP_JSX__ = ReactJSX;
 }
 
-/** Register first-party fallback renderer once. */
+/** Register first-party renderers once. */
 export function ensureBuiltinToolRenderers(): void {
   if (builtinsRegistered) return;
   builtinsRegistered = true;
@@ -30,5 +31,6 @@ export function ensureBuiltinToolRenderers(): void {
     pluginId: "builtin",
     component: DefaultToolRenderer,
   });
+  registerToolRenderer(jiraToolRenderer);
   void builtinPluginHost;
 }
