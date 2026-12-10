@@ -78,6 +78,12 @@
 3. 让乙的刷新授权和访问令牌均到期。检查面板显示「授权已到期」，旧审批失效，ERP 台账没有新增写入。重新办理需要新的个人授权和审批。
 4. 甲撤销个人授权。核对 ERP 已接收撤销请求，且旧审批不能继续执行。再次授权后，验证新的 consent 版本仍无法执行撤销前的审批。
 
+## 自定义 OA 工单
+
+通过专用员工工作负载客户端对接 `oa-work-orders` Modern MCP 服务。Octop 负责登记和签发工作负载令牌，enterprise-mcp 按员工主体和工单授权执行查询与独立审批，OA 校验办理人、工单版本并保存业务回执。工单查询使用 `get_oa_work_order`，完成和退回使用 `process_oa_work_order`。标准连接目录、HTTPS 合同、能力描述和模拟适配器由 enterprise-mcp 提供。[自定义 OA 工单接入](https://github.com/jhzhfree/enterprise-mcp/blob/feature/ai-tagent-platform-phase1/docs/oa-work-orders.md)
+
+使用两名员工和各自的工作负载验证按工单查询、跨员工拒绝、审批前无写入、审批后完成或退回、重复请求返回同一回执。用另一处修改推进工单版本，确认已批准的旧版本请求返回 `STALE`。撤销委托后，检查原审批无法执行。
+
 ## 专家查询 Jira 工单
 
 先在 enterprise-mcp 发布 `get_jira_issue`，并启用 Octop 工作负载身份。Jira 服务账号的 PAT 由适配器的部署人员保管。[Jira 连接和工具配置](https://github.com/jhzhfree/enterprise-mcp/blob/feature/ai-tagent-platform-phase1/docs/integration.md#jira-data-center-工单查询)
