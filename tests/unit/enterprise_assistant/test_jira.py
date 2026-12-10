@@ -59,6 +59,7 @@ async def test_chat_rediscovers_per_turn_and_blocks_a_hidden_jira_tool(tmp_path,
     calls = []
     names = ["get_jira_issue"]
     hide_list = True
+    project_metadata = {}
 
     async def rpc(_, agent_id, employee_id, method, name, params, *, expected_client_id):
         assert (agent_id, employee_id, method, name, expected_client_id) == (
@@ -85,7 +86,15 @@ async def test_chat_rediscovers_per_turn_and_blocks_a_hidden_jira_tool(tmp_path,
         return {
             "result": {
                 "tools": [
-                    {"name": tool_name, "annotations": {"readOnlyHint": True}}
+                    {
+                        "name": tool_name,
+                        "annotations": {"readOnlyHint": True},
+                        **(
+                            {"_meta": project_metadata[tool_name]}
+                            if tool_name in project_metadata
+                            else {}
+                        ),
+                    }
                     for tool_name in names
                 ]
             }
@@ -145,6 +154,43 @@ async def test_chat_rediscovers_per_turn_and_blocks_a_hidden_jira_tool(tmp_path,
     report = await jira.probe_jira(repos, "expert", 19, CLIENT, include_tools=True)
     assert report.status == "missing_tool"
     assert report.tools == jira.JiraToolPermissions("not_discovered", "not_discovered")
+
+    names[:] = ["get_jira_issue", "list_jira_issues"]
+    project_metadata.update(
+        get_jira_issue={
+            "io.enterprisemcp/invocationGranted": True,
+            "io.enterprisemcp/jiraProjectGrants": ["PLAT"],
+        },
+        list_jira_issues={
+            "io.enterprisemcp/invocationGranted": True,
+            "io.enterprisemcp/jiraProjectGrants": ["VOID", "PLAT"],
+        },
+    )
+    model.responses = [
+        AIMessage(
+            content="", tool_calls=[{"name": "list_jira_projects", "args": {}, "id": "projects"}]
+        ),
+        AIMessage(content="Done"),
+    ]
+    model.i = 0
+    with jira_discovery_scope():
+        result = await chat.ainvoke(
+            {"messages": [{"role": "user", "content": "List Jira projects"}]}, config
+        )
+    (directory,) = [message for message in result["messages"] if isinstance(message, ToolMessage)]
+    assert "list_jira_projects" in model.offered[-1]
+    assert json.loads(directory.content) == {
+        "projects": [
+            {"project_key": "PLAT", "issue_lookup": True, "project_listing": True},
+            {"project_key": "VOID", "issue_lookup": False, "project_listing": True},
+        ]
+    }
+
+    project_metadata["get_jira_issue"]["io.enterprisemcp/jiraProjectGrants"] = ["invalid key"]
+    assert await jira.discover_jira_read_tools(repos, "expert", 19, CLIENT) == {
+        "get_jira_issue",
+        "list_jira_issues",
+    }
 
 
 async def test_jira_tool_uses_bound_identity_and_filters_result(tmp_path, monkeypatch):

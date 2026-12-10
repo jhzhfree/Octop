@@ -15,6 +15,7 @@ from langgraph.prebuilt.tool_node import ToolCallRequest
 from langgraph.types import Command
 
 from octop.infra.enterprise_assistant.jira import (
+    JIRA_DISCOVERY_TIMEOUT,
     JIRA_TOOL_NAMES,
     discover_jira_read_tools,
     jira_binding_client_id,
@@ -23,8 +24,6 @@ from octop.infra.enterprise_assistant.jira import (
 
 if TYPE_CHECKING:
     from octop.infra.db.services import RepoBundle
-
-_DISCOVERY_TIMEOUT_SECONDS = 5
 
 
 @dataclass
@@ -75,7 +74,7 @@ class JiraToolDiscoveryMiddleware(AgentMiddleware[Any, Any]):
 
     async def _discover(self, employee_id: int, client_id: str) -> frozenset[str]:
         try:
-            async with asyncio.timeout(_DISCOVERY_TIMEOUT_SECONDS):
+            async with asyncio.timeout(JIRA_DISCOVERY_TIMEOUT):
                 return await discover_jira_read_tools(
                     self._repos, self._agent_id, employee_id, client_id
                 )

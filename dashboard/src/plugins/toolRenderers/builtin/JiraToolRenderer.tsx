@@ -5,11 +5,13 @@ import { DefaultToolRenderer } from "./DefaultToolRenderer";
 
 const ISSUE_TOOL = "get_jira_issue";
 const PROJECT_TOOL = "list_jira_issues";
+const DIRECTORY_TOOL = "list_jira_projects";
 const ERRORS = [
   "JIRA_ACCESS_DENIED",
   "JIRA_ISSUE_UNAVAILABLE",
   "JIRA_PROJECT_UNAVAILABLE",
   "JIRA_GATEWAY_UNAVAILABLE",
+  "JIRA_PROJECT_DIRECTORY_UNAVAILABLE",
 ] as const;
 type JiraError = (typeof ERRORS)[number];
 
@@ -20,10 +22,17 @@ interface JiraIssue {
   issue_type: string;
 }
 
+interface JiraProject {
+  project_key: string;
+  issue_lookup: boolean;
+  project_listing: boolean;
+}
+
 type JiraResult =
   | { kind: "error"; code: JiraError }
   | { kind: "issue"; issue: JiraIssue }
-  | { kind: "project"; project: string; issues: JiraIssue[]; hasMore: boolean };
+  | { kind: "project"; project: string; issues: JiraIssue[]; hasMore: boolean }
+  | { kind: "directory"; projects: JiraProject[] };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -39,12 +48,21 @@ function isIssue(value: unknown): value is JiraIssue {
   );
 }
 
+function isProject(value: unknown): value is JiraProject {
+  return (
+    isRecord(value) &&
+    typeof value.project_key === "string" &&
+    typeof value.issue_lookup === "boolean" &&
+    typeof value.project_listing === "boolean"
+  );
+}
+
 function readJiraResult(
   toolName: string,
   data: unknown,
 ): JiraResult | undefined {
   if (
-    (toolName !== ISSUE_TOOL && toolName !== PROJECT_TOOL) ||
+    ![ISSUE_TOOL, PROJECT_TOOL, DIRECTORY_TOOL].includes(toolName) ||
     !isRecord(data)
   ) {
     return undefined;
@@ -52,6 +70,13 @@ function readJiraResult(
   if ("error" in data) {
     const code = ERRORS.find((error) => error === data.error);
     return code ? { kind: "error", code } : undefined;
+  }
+  if (toolName === DIRECTORY_TOOL) {
+    return Array.isArray(data.projects) &&
+      data.projects.length <= 200 &&
+      data.projects.every(isProject)
+      ? { kind: "directory", projects: data.projects }
+      : undefined;
   }
   if (typeof data.asset_id !== "string") return undefined;
   if (toolName === ISSUE_TOOL && isIssue(data)) {
@@ -95,6 +120,8 @@ function JiraToolRenderer(props: ToolRenderProps) {
   const title = t(
     props.toolName === ISSUE_TOOL
       ? "chat.jiraResult.issue"
+      : props.toolName === DIRECTORY_TOOL
+      ? "chat.jiraResult.directory"
       : "chat.jiraResult.project",
   );
   if (result.kind === "error") {
@@ -111,6 +138,37 @@ function JiraToolRenderer(props: ToolRenderProps) {
     return (
       <Card size="small" title={title}>
         <IssueFields issue={result.issue} />
+      </Card>
+    );
+  }
+
+  if (result.kind === "directory") {
+    return (
+      <Card size="small" title={title}>
+        <List
+          size="small"
+          dataSource={result.projects}
+          rowKey="project_key"
+          locale={{ emptyText: t("chat.jiraResult.noProjects") }}
+          pagination={
+            result.projects.length > 10
+              ? { pageSize: 10, size: "small", showSizeChanger: false }
+              : false
+          }
+          renderItem={(project) => (
+            <List.Item>
+              <Space wrap>
+                <Typography.Text code>{project.project_key}</Typography.Text>
+                {project.issue_lookup && (
+                  <Tag>{t("chat.jiraResult.issue")}</Tag>
+                )}
+                {project.project_listing && (
+                  <Tag>{t("chat.jiraResult.project")}</Tag>
+                )}
+              </Space>
+            </List.Item>
+          )}
+        />
       </Card>
     );
   }
@@ -146,7 +204,7 @@ function JiraToolRenderer(props: ToolRenderProps) {
 export const jiraToolRenderer: ToolRendererRegistration = {
   id: "jira-read-result",
   pluginId: "builtin",
-  tools: [ISSUE_TOOL, PROJECT_TOOL],
+  tools: [ISSUE_TOOL, PROJECT_TOOL, DIRECTORY_TOOL],
   pinResult: (tool, result) => readJiraResult(tool, result) !== undefined,
   component: JiraToolRenderer,
 };

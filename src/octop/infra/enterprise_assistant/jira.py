@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 from dataclasses import dataclass
-from typing import Any, Literal, TypeGuard
+from typing import Any, Literal, TypedDict, TypeGuard
 
 import httpx
 from cryptography.fernet import InvalidToken
@@ -27,8 +28,14 @@ from .jira_config import JiraConfigConflict, jira_profile
 
 _TOOL = "get_jira_issue"
 _LIST_TOOL = "list_jira_issues"
-JIRA_TOOL_NAMES = frozenset({_TOOL, _LIST_TOOL})
+_PROJECTS_TOOL = "list_jira_projects"
+_REMOTE_TOOLS = frozenset({_TOOL, _LIST_TOOL})
+JIRA_TOOL_NAMES = _REMOTE_TOOLS | {_PROJECTS_TOOL}
 _INVOCATION_GRANT = "io.enterprisemcp/invocationGranted"
+_REQUEST_PROJECTS = "io.enterprisemcp/includeJiraProjectGrants"
+_PROJECT_GRANTS = "io.enterprisemcp/jiraProjectGrants"
+_MAX_PROJECT_GRANTS = 100
+JIRA_DISCOVERY_TIMEOUT = 5
 _RECENT_LIMIT = 10
 _PROJECT = re.compile(r"[A-Z][A-Z0-9_]{0,31}")
 _ISSUE = re.compile(r"[A-Z][A-Z0-9_]{0,31}-[1-9][0-9]{0,17}")
@@ -81,6 +88,18 @@ class JiraProbeResult[Status: str]:
 @dataclass(frozen=True)
 class JiraConnectionProbe(JiraProbeResult[JiraProbeStatus]):
     tools: JiraToolPermissions | None = None
+
+
+@dataclass(frozen=True)
+class _DiscoveredTool:
+    status: JiraToolStatus
+    projects: tuple[str, ...] | None = None
+
+
+class JiraProjectGrant(TypedDict):
+    project_key: str
+    issue_lookup: bool
+    project_listing: bool
 
 
 class JiraCallFailure(GatewayUnavailable):
@@ -177,10 +196,12 @@ async def _discover_jira_tools(
     employee_id: int,
     expected_client_id: str | None,
     wanted: frozenset[str],
-) -> tuple[dict[str, JiraToolStatus], str | None]:
-    params: dict[str, Any] = {}
+    *,
+    include_projects: bool = False,
+) -> tuple[dict[str, _DiscoveredTool], str | None]:
+    params: dict[str, Any] = {"_meta": {_REQUEST_PROJECTS: True}} if include_projects else {}
     seen: set[str] = set()
-    found: dict[str, JiraToolStatus] = {}
+    found: dict[str, _DiscoveredTool] = {}
     while True:
         reply, request_id = await jira_rpc(
             repos,
@@ -197,7 +218,17 @@ async def _discover_jira_tools(
         for tool in tools:
             name = tool.get("name") if isinstance(tool, dict) else None
             if isinstance(name, str) and name in wanted:
-                found[name] = _tool_status(tool)
+                status = _tool_status(tool)
+                projects = None
+                if include_projects and status == "available":
+                    keys = tool["_meta"].get(_PROJECT_GRANTS)
+                    if (
+                        isinstance(keys, list)
+                        and len(keys) <= _MAX_PROJECT_GRANTS
+                        and all(isinstance(key, str) and valid_jira_project(key) for key in keys)
+                    ):
+                        projects = tuple(keys)
+                found[name] = _DiscoveredTool(status, projects)
         cursor = data.get("nextCursor")
         if found.keys() == wanted or cursor is None:
             return found, request_id
@@ -207,16 +238,35 @@ async def _discover_jira_tools(
         params["cursor"] = cursor
 
 
+def _project_grants(tools: dict[str, _DiscoveredTool]) -> list[JiraProjectGrant] | None:
+    usable = {
+        name: tool.projects
+        for name, tool in tools.items()
+        if tool.status in ("available", "legacy_discovery")
+    }
+    if not usable or None in usable.values():
+        return None
+    lookup = frozenset(usable.get(_TOOL) or ())
+    listing = frozenset(usable.get(_LIST_TOOL) or ())
+    return [
+        {"project_key": key, "issue_lookup": key in lookup, "project_listing": key in listing}
+        for key in sorted(lookup | listing)
+    ]
+
+
 async def discover_jira_read_tools(
     repos: RepoBundle, agent_id: str, employee_id: int, client_id: str
 ) -> frozenset[str]:
     try:
         found, _ = await _discover_jira_tools(
-            repos, agent_id, employee_id, client_id, JIRA_TOOL_NAMES
+            repos, agent_id, employee_id, client_id, _REMOTE_TOOLS, include_projects=True
         )
-        return frozenset(
-            name for name, status in found.items() if status in ("available", "legacy_discovery")
-        )
+        allowed = {
+            name for name, tool in found.items() if tool.status in ("available", "legacy_discovery")
+        }
+        if _project_grants(found) is not None:
+            allowed.add(_PROJECTS_TOOL)
+        return frozenset(allowed)
     except (JiraAccessDenied, JiraConfigConflict, JiraCallFailure):
         return frozenset()
 
@@ -243,12 +293,14 @@ async def probe_jira(
             agent_id,
             employee_id,
             expected_client_id,
-            JIRA_TOOL_NAMES if include_tools else frozenset({_TOOL}),
+            _REMOTE_TOOLS if include_tools else frozenset({_TOOL}),
         )
         tools = (
             JiraToolPermissions(
-                get_jira_issue=found.get(_TOOL, "not_discovered"),
-                list_jira_issues=found.get(_LIST_TOOL, "not_discovered"),
+                get_jira_issue=found[_TOOL].status if _TOOL in found else "not_discovered",
+                list_jira_issues=found[_LIST_TOOL].status
+                if _LIST_TOOL in found
+                else "not_discovered",
             )
             if include_tools
             else None
@@ -459,7 +511,35 @@ def build_jira_tools(repos: RepoBundle, agent_id: str) -> list[StructuredTool]:
         except _JIRA_ERRORS:
             return {"error": "JIRA_GATEWAY_UNAVAILABLE"}
 
+    async def list_jira_projects() -> dict[str, Any]:
+        """List the Jira project keys available to this employee and their issue lookup and project listing grants."""
+        employee_id = jira_employee_for_call(repos, agent_id)
+        client_id = jira_binding_client_id(repos, agent_id)
+        if employee_id is None or client_id is None:
+            return {"error": "JIRA_ACCESS_DENIED"}
+        try:
+            async with asyncio.timeout(JIRA_DISCOVERY_TIMEOUT):
+                found, _ = await _discover_jira_tools(
+                    repos,
+                    agent_id,
+                    employee_id,
+                    client_id,
+                    _REMOTE_TOOLS,
+                    include_projects=True,
+                )
+            grants = _project_grants(found)
+            return (
+                {"projects": grants}
+                if grants is not None
+                else {"error": "JIRA_PROJECT_DIRECTORY_UNAVAILABLE"}
+            )
+        except (JiraAccessDenied, JiraConfigConflict):
+            return {"error": "JIRA_ACCESS_DENIED"}
+        except (JiraCallFailure, TimeoutError):
+            return {"error": "JIRA_GATEWAY_UNAVAILABLE"}
+
     return [
         StructuredTool.from_function(coroutine=get_jira_issue),
         StructuredTool.from_function(coroutine=list_jira_issues),
+        StructuredTool.from_function(coroutine=list_jira_projects),
     ]

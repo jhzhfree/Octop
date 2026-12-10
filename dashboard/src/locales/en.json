@@ -1740,6 +1740,8 @@
     "jiraResult": {
       "issue": "Jira issue lookup",
       "project": "Jira project issue list",
+      "directory": "Jira projects you can query",
+      "noProjects": "This expert has no Jira project grants.",
       "projectTitle": "Recently updated Jira issues in {{project}}",
       "empty": "This query returned no issues.",
       "more": "More issues are available in Jira.",
@@ -1747,7 +1749,8 @@
         "JIRA_ACCESS_DENIED": "This Jira tool is unavailable in your current conversation.",
         "JIRA_ISSUE_UNAVAILABLE": "Could not read the issue. Check the issue key and your project access.",
         "JIRA_PROJECT_UNAVAILABLE": "Could not list project issues. Check the project key and your access.",
-        "JIRA_GATEWAY_UNAVAILABLE": "The Jira query could not complete. Try again later."
+        "JIRA_GATEWAY_UNAVAILABLE": "The Jira query could not complete. Try again later.",
+        "JIRA_PROJECT_DIRECTORY_UNAVAILABLE": "Jira project grants are currently unavailable."
       }
     },
     "toolUiDockedHint": "Moved to side panel",

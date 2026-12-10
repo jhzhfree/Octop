@@ -147,6 +147,7 @@ async def modern_rpc(
             "params": {
                 **params,
                 "_meta": {
+                    **params.get("_meta", {}),
                     "io.modelcontextprotocol/protocolVersion": _PROTOCOL,
                     "io.modelcontextprotocol/clientCapabilities": {},
                 },

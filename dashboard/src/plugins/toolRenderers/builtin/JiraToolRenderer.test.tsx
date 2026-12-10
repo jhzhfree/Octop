@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { ensureBuiltinToolRenderers } from "../ensureBuiltins";
 import { builtinPluginHost } from "../host";
@@ -12,6 +12,21 @@ const issue = {
   issue_type: "Task",
 };
 const project = { asset_id: "PLAT", issues: [issue], has_more: true };
+
+it("shows lookup and listing grants for each Jira project", () => {
+  renderResult("list_jira_projects", {
+    projects: [
+      { project_key: "PLAT", issue_lookup: true, project_listing: false },
+      { project_key: "VOID", issue_lookup: false, project_listing: true },
+    ],
+  });
+  expect(screen.getByText("chat.jiraResult.directory")).toBeVisible();
+  const [lookup, listing] = screen.getAllByRole("listitem");
+  expect(within(lookup).getByText("PLAT")).toBeVisible();
+  expect(within(lookup).getByText("chat.jiraResult.issue")).toBeVisible();
+  expect(within(listing).getByText("VOID")).toBeVisible();
+  expect(within(listing).getByText("chat.jiraResult.project")).toBeVisible();
+});
 
 function renderResult(name: string, data: unknown) {
   const Renderer = jiraToolRenderer.component;
