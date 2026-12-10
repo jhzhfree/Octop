@@ -8,7 +8,7 @@ import re
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, cast
 from urllib.parse import urlsplit
 
 from cryptography.hazmat.primitives import serialization
@@ -20,10 +20,14 @@ from octop.infra.db.repos.agents import AgentRow
 from octop.infra.db.services import RepoBundle
 from octop.infra.identity.workloads import WorkloadIdentity
 from octop.infra.knowledge.external.http import validate_endpoint
+from octop.infra.knowledge.external.types import ExternalSourceError
 
 _SETTINGS = "enterprise_jira.v1"
 _CLIENT = re.compile(r"octop-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 _MAX_FILE = 65536
+JiraRegistrationState = Literal[
+    "active", "pending", "expired", "revoked", "missing", "scope_mismatch", "unavailable"
+]
 
 
 class JiraConfigConflict(Exception):
@@ -89,6 +93,23 @@ def private_expert(repos: RepoBundle, agent_id: str) -> AgentRow | None:
         return None
     owner = repos.user_repo.get(row.user_id)
     return row if owner is not None and not owner.disabled else None
+
+
+def jira_registration_state(
+    registration: dict[str, Any] | None, agent_id: str, endpoint: str
+) -> JiraRegistrationState:
+    if registration is None:
+        return "missing"
+    try:
+        audience = validate_endpoint(endpoint)
+    except (ExternalSourceError, ValueError):
+        return "scope_mismatch"
+    if registration["agent_id"] != agent_id or registration["audience"] != audience:
+        return "scope_mismatch"
+    status = registration["status"]
+    if status in ("active", "pending", "expired", "revoked"):
+        return cast(JiraRegistrationState, status)
+    return "unavailable"
 
 
 def read_jira_settings(repos: RepoBundle) -> JiraSettings:

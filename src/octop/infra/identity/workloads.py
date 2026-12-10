@@ -9,7 +9,7 @@ import os
 import secrets
 import sqlite3
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -270,15 +270,20 @@ class WorkloadIdentity:
             )
 
     def status(self, client_id: str, now: int) -> dict[str, Any] | None:
+        return self.statuses((client_id,), now).get(client_id)
+
+    def statuses(self, client_ids: Iterable[str], now: int) -> dict[str, dict[str, Any]]:
+        statuses = {}
         with self._connection() as conn:
-            row = conn.execute(
-                "SELECT client_id, agent_id, audience, approved_by, approved_at,"
-                " activated_at, revoked_at FROM workloads WHERE client_id = ?",
-                (client_id,),
-            ).fetchone()
-        if row is None:
-            return None
-        return self._status(row, now)
+            for client_id in client_ids:
+                row = conn.execute(
+                    "SELECT client_id, agent_id, audience, approved_by, approved_at,"
+                    " activated_at, revoked_at FROM workloads WHERE client_id = ?",
+                    (client_id,),
+                ).fetchone()
+                if row is not None:
+                    statuses[client_id] = self._status(row, now)
+        return statuses
 
     def list(self, now: int, *, offset: int, limit: int) -> list[dict[str, Any]]:
         with self._connection() as conn:

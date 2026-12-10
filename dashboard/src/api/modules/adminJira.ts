@@ -6,6 +6,17 @@ export type JiraBinding = {
   client_id: string | null;
   source: "managed" | "server";
   status: "configured" | "rebind_required" | "removed";
+  identity_status?:
+    | "active"
+    | "pending"
+    | "expired"
+    | "revoked"
+    | "missing"
+    | "scope_mismatch"
+    | "expert_unavailable"
+    | "directory_blocked"
+    | "unavailable"
+    | null;
 };
 export type JiraProbe = "ready" | "missing_tool" | "unavailable" | "unbound";
 

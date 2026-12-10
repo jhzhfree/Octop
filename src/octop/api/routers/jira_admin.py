@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+import time
 from collections.abc import Callable
 from typing import Literal
 
@@ -25,7 +27,9 @@ from octop.infra.enterprise_assistant.jira import (
 )
 from octop.infra.enterprise_assistant.jira_config import (
     JiraConfigConflict,
+    JiraRegistrationState,
     bind_jira_expert,
+    jira_registration_state,
     legacy_jira,
     private_expert,
     read_jira_settings,
@@ -58,6 +62,12 @@ class BindingView(BaseModel):
     client_id: str | None
     source: Literal["managed", "server"]
     status: Literal["configured", "rebind_required", "removed"]
+    identity_status: (
+        JiraRegistrationState | Literal["expert_unavailable", "directory_blocked"] | None
+    ) = Field(
+        default=None,
+        description="Local registration and employee eligibility for the configured binding",
+    )
 
 
 class JiraConfigView(BaseModel):
@@ -162,15 +172,44 @@ def mount_jira_admin(
             if expert not in settings.bindings
         )
         experts = []
+        expert_ids = {}
         for agent in bundle.agent_repo.list_all(include_disabled=False):
             expert = private_expert(bundle, agent.agent_id)
             if expert is not None and expert.user_id is not None:
                 owner = bundle.user_repo.get(expert.user_id)
                 if owner is not None:
+                    expert_ids[expert.agent_id] = expert.user_id
                     experts.append(
                         ExpertChoice(
                             agent_id=expert.agent_id, name=expert.name, owner=owner.username
                         )
+                    )
+        configured = [
+            (row, row.client_id) for row in bindings if row.status == "configured" and row.client_id
+        ]
+        if identity is not None and configured:
+            try:
+                registrations = identity.statuses(
+                    {client_id for _, client_id in configured}, int(time.time())
+                )
+            except sqlite3.Error:
+                registrations = None
+            for row, client_id in configured:
+                bound = settings.bindings.get(row.agent_id)
+                owner_id = expert_ids.get(row.agent_id)
+                endpoint = settings.endpoint if bound else server_endpoint
+                if owner_id is None or (bound is not None and owner_id != bound.owner_id):
+                    row.identity_status = "expert_unavailable"
+                elif registrations is None:
+                    row.identity_status = "unavailable"
+                elif endpoint is not None:
+                    state = jira_registration_state(
+                        registrations.get(client_id), row.agent_id, endpoint
+                    )
+                    row.identity_status = (
+                        "directory_blocked"
+                        if state == "active" and not agent_enabled(row.agent_id)
+                        else state
                     )
         return JiraConfigView(
             identity_enabled=identity is not None,

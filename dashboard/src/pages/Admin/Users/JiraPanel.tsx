@@ -197,6 +197,17 @@ export default function JiraPanel() {
           >
             {t("adminJira.bind")}
           </Button>
+          <Button
+            disabled={busyOrLoading}
+            onClick={() => {
+              setError(undefined);
+              setProbe(undefined);
+              setLoading(true);
+              setRevision((value) => value + 1);
+            }}
+          >
+            {t("adminJira.refreshBindings")}
+          </Button>
         </Space>
         {probe && (
           <div style={{ marginBottom: 16 }}>
@@ -243,6 +254,21 @@ export default function JiraPanel() {
                   <Typography.Text copyable code>
                     {row.client_id}
                   </Typography.Text>
+                ),
+            },
+            {
+              title: t("adminJira.identityStatus.title"),
+              render: (_, row) =>
+                row.identity_status ? (
+                  <Tag
+                    color={
+                      row.identity_status === "active" ? "success" : "warning"
+                    }
+                  >
+                    {t(`adminJira.identityStatus.${row.identity_status}`)}
+                  </Tag>
+                ) : (
+                  "—"
                 ),
             },
             {

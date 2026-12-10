@@ -40,6 +40,7 @@ it("saves a gateway, binds a private expert, and tests the bound identity", asyn
         client_id: "octop-managed",
         source: "managed",
         status: "configured",
+        identity_status: "active",
       },
     ];
     return state.bindings[0];
@@ -64,6 +65,7 @@ it("saves a gateway, binds a private expert, and tests the bound identity", asyn
   fireEvent.click(screen.getByRole("button", { name: "adminJira.bind" }));
   await waitFor(() => expect(bind).toHaveBeenCalledWith("expert-1", null));
   expect(await screen.findByText("octop-managed")).toBeVisible();
+  expect(screen.getByText("adminJira.identityStatus.active")).toBeVisible();
 
   fireEvent.click(screen.getByRole("button", { name: "adminJira.test" }));
   expect(await screen.findByText("adminJira.probe.ready")).toBeVisible();
@@ -80,6 +82,15 @@ it("saves a gateway, binds a private expert, and tests the bound identity", asyn
   expect(
     screen.getByText("adminJira.toolPermissions.status.discover_only"),
   ).toBeVisible();
+
+  state.bindings = [{ ...state.bindings[0], identity_status: "revoked" }];
+  fireEvent.click(
+    screen.getByRole("button", { name: "adminJira.refreshBindings" }),
+  );
+  expect(
+    await screen.findByText("adminJira.identityStatus.revoked"),
+  ).toBeVisible();
+  expect(screen.queryByText("adminJira.probe.ready")).not.toBeInTheDocument();
 
   testIssue.mockResolvedValue({ status: "verified" });
   fireEvent.click(

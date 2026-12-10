@@ -349,6 +349,7 @@ async def test_jira_admin_manages_private_bindings_without_reviving_server_keys(
     assert before["endpoint"] is None
     assert before["server_endpoint"] == endpoint
     assert all(row["source"] == "server" for row in before["bindings"])
+    assert all(row["identity_status"] == "missing" for row in before["bindings"])
     assert "legacy.key" not in json.dumps(before)
     assert (
         await client.put(jira, headers=admin, json={"endpoint": "http://invalid/modern"})
@@ -365,16 +366,53 @@ async def test_jira_admin_manages_private_bindings_without_reviving_server_keys(
     assert "BEGIN PRIVATE KEY" not in repos.settings_repo.get("enterprise_jira.v1")
     assert "encrypted_key" not in (await client.get(jira, headers=admin)).text
 
+    async def current_binding(expert_id=agent_id):
+        response = await client.get(jira, headers=admin)
+        assert response.status_code == 200
+        return next(row for row in response.json()["bindings"] if row["agent_id"] == expert_id)
+
+    assert (await current_binding())["identity_status"] == "active"
+    response = await client.put(
+        "/api/auth/oauth/providers/wecom",
+        headers=admin,
+        json={
+            "client_id": "fixture-corp",
+            "extra": {"agent_id": "100", "directory_required": True},
+        },
+    )
+    assert response.status_code == 200
+    directory = repos.sso_repo
+    provider = directory.get_by_kind("wecom")
+    repos.user_repo.upsert_sso_identity(employee.id, provider_id=provider.id, subject="jira-owner")
+    start = time.time_ns()
+    members = {"jira-owner": WecomDirectoryMember(True, "Employee", ())}
+    directory.publish_wecom_directory(provider, start, members, [])
+    employee_expert = "other-private-expert"
+    assert (
+        await client.put(f"{jira}/bindings/{employee_expert}", headers=admin, json={})
+    ).status_code == 200
+    assert (await current_binding(employee_expert))["identity_status"] == "active"
+    directory.publish_wecom_directory(provider, start + 1, {}, [])
+    assert (await current_binding(employee_expert))["identity_status"] == "directory_blocked"
+    directory.publish_wecom_directory(provider, start + 2, members, [])
+    assert (await current_binding(employee_expert))["identity_status"] == "active"
+    assert (
+        await client.delete(f"/api/identity/v1/workloads/{issued}", headers=admin)
+    ).status_code == 204
+    assert (await current_binding())["identity_status"] == "revoked"
+
     updated_endpoint = "https://mcp.example/gateway/mcp/acme/jira-new/modern"
     assert (
         await client.put(jira, headers=admin, json={"endpoint": updated_endpoint})
     ).status_code == 204
     assert jira_profile(repos, agent_id) is None
+    assert (await current_binding())["identity_status"] is None
     assert (await client.post(route + "/test", headers=admin)).json() == {"status": "unbound"}
     assert (await client.put(route, headers=admin, json={})).status_code == 409
     rebound = await client.put(route, headers=admin, json={"expected_client_id": issued})
     assert rebound.status_code == 200
     replacement = rebound.json()["client_id"]
+    assert (await current_binding())["identity_status"] == "active"
     assert (await client.get(f"/api/identity/v1/workloads/{issued}", headers=admin)).json()[
         "status"
     ] == "revoked"
@@ -385,6 +423,7 @@ async def test_jira_admin_manages_private_bindings_without_reviving_server_keys(
         await client.delete(route, headers=admin, params={"client_id": replacement})
     ).status_code == 204
     assert jira_profile(repos, agent_id) is None
+    assert (await current_binding())["identity_status"] is None
     assert (await client.get(f"/api/identity/v1/workloads/{replacement}", headers=admin)).json()[
         "status"
     ] == "revoked"
