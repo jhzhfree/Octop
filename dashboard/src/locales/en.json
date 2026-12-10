@@ -5674,6 +5674,10 @@
       "open": "Test history",
       "title": "Jira test history · {{expert}}",
       "empty": "No Jira tests have been recorded for this expert.",
+      "testedClient": "Tested client",
+      "currentClient": "Current client",
+      "previousClient": "Previous client",
+      "unknownClient": "Client ID was not recorded",
       "more": "Load older tests",
       "retry": "Retry loading",
       "kind": {

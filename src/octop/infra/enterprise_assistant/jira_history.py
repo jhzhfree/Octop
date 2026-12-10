@@ -17,6 +17,7 @@ from .jira import (
     JiraToolStatus,
     valid_gateway_request_id,
 )
+from .jira_config import valid_jira_client_id
 
 CONNECTION_PROBE_ACTION = "jira.binding.test"
 ISSUE_PROBE_ACTION = "jira.binding.test_issue"
@@ -50,20 +51,27 @@ class JiraProbeHistoryEntry:
     diagnostic: JiraDiagnostic | None
     gateway_request_id: str | None
     tools: JiraToolPermissions | None = None
+    client_id: str | None = None
 
 
 @dataclass(frozen=True)
 class JiraProbeHistory:
     items: list[JiraProbeHistoryEntry]
     next_before: str | None
+    current_client_id: str | None = None
 
 
 def read_jira_probe_history(
-    audit: AuditRepo, agent_id: str, *, limit: int, before_id: int | None
+    audit: AuditRepo,
+    agent_id: str,
+    *,
+    limit: int,
+    before_id: int | None,
+    current_client_id: str | None,
 ) -> JiraProbeHistory:
     rows = audit.for_target(agent_id, tuple(_ACTIONS), limit=limit + 1, before_id=before_id)
     items = [_history_entry(row) for row in rows[:limit]]
-    return JiraProbeHistory(items, items[-1].id if len(rows) > limit else None)
+    return JiraProbeHistory(items, items[-1].id if len(rows) > limit else None, current_client_id)
 
 
 def _history_entry(row: AuditRow) -> JiraProbeHistoryEntry:
@@ -76,6 +84,7 @@ def _history_entry(row: AuditRow) -> JiraProbeHistoryEntry:
     status = payload.get("status")
     diagnostic = payload.get("diagnostic")
     request_id = payload.get("gateway_request_id")
+    client_id = payload.get("client_id")
     tools = None
     recorded_tools = payload.get("tools")
     if (
@@ -96,4 +105,5 @@ def _history_entry(row: AuditRow) -> JiraProbeHistoryEntry:
         diagnostic=cast(JiraDiagnostic, diagnostic) if diagnostic in _DIAGNOSTICS else None,
         gateway_request_id=request_id if valid_gateway_request_id(request_id) else None,
         tools=tools,
+        client_id=client_id if valid_jira_client_id(client_id) else None,
     )

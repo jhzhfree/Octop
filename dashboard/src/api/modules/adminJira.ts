@@ -73,12 +73,14 @@ type JiraProbeHistoryEntry = {
   status: JiraProbeStatus | "unknown";
   diagnostic: JiraDiagnostic | null;
   gateway_request_id: string | null;
+  client_id?: string | null;
   tools?: JiraToolPermissions | null;
 };
 
 export type JiraProbeHistory = {
   items: JiraProbeHistoryEntry[];
   next_before: string | null;
+  current_client_id?: string | null;
 };
 
 export interface JiraAdminConfig {

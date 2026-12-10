@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 from collections.abc import Callable
@@ -19,6 +20,7 @@ from octop.infra.enterprise_assistant.jira import (
     JiraProbeStatus,
     JiraProjectProbeStatus,
     JiraToolPermissions,
+    jira_binding_client_id,
     probe_jira,
     probe_jira_issue,
     probe_jira_project,
@@ -35,6 +37,7 @@ from octop.infra.enterprise_assistant.jira_config import (
     read_jira_settings,
     remove_jira_binding,
     save_jira_endpoint,
+    valid_jira_client_id,
 )
 from octop.infra.enterprise_assistant.jira_history import (
     CONNECTION_PROBE_ACTION,
@@ -144,6 +147,33 @@ def mount_jira_admin(
         if expert is None or expert.user_id is None:
             raise HTTPException(404, "An enabled private employee expert is required")
         return bundle, expert.user_id
+
+    def probe_client_id(
+        bundle: RepoBundle, agent_id: str, expected_client_id: str | None
+    ) -> str | None:
+        client_id = jira_binding_client_id(bundle, agent_id)
+        if client_id is not None and expected_client_id not in (None, client_id):
+            raise HTTPException(409, "Jira binding changed. Reload and retry.")
+        return client_id
+
+    def record_probe(
+        bundle: RepoBundle,
+        user: User,
+        action: str,
+        agent_id: str,
+        client_id: str | None,
+        response: ProbeView | IssueProbeView | ProjectProbeView,
+    ) -> None:
+        payload = response.model_dump(mode="json", exclude_none=True)
+        if (
+            valid_jira_client_id(client_id)
+            and response.status != "unbound"
+            and response.diagnostic != "configuration_error"
+        ):
+            payload["client_id"] = client_id
+        bundle.audit_repo.user_event(
+            user.username, action, target=agent_id, payload=json.dumps(payload)
+        )
 
     @settings_router.get("", summary="Read Jira gateway configuration and expert bindings")
     def get_config(_: User = Depends(_admin)) -> JiraConfigView:
@@ -268,7 +298,7 @@ def mount_jira_admin(
     @settings_router.get(
         "/bindings/{agent_id}/test-history",
         summary="Read an expert's Jira acceptance history",
-        description="Lists acceptance metadata for this expert from the Octop audit log, newest first.",
+        description="Lists acceptance metadata and the tested client for each record, newest first. The current client is resolved separately from Jira configuration.",
     )
     def test_history(
         agent_id: str,
@@ -276,7 +306,17 @@ def mount_jira_admin(
         limit: int = Query(default=20, ge=1, le=50),
         _: User = Depends(_admin),
     ) -> JiraProbeHistory:
-        return read_jira_probe_history(repos().audit_repo, agent_id, limit=limit, before_id=before)
+        bundle = repos()
+        client_id = (
+            jira_binding_client_id(bundle, agent_id) if private_expert(bundle, agent_id) else None
+        )
+        return read_jira_probe_history(
+            bundle.audit_repo,
+            agent_id,
+            limit=limit,
+            before_id=before,
+            current_client_id=client_id if valid_jira_client_id(client_id) else None,
+        )
 
     @settings_router.post(
         "/bindings/{agent_id}/test",
@@ -291,9 +331,14 @@ def mount_jira_admin(
         user: User = Depends(_admin),
     ) -> ProbeView:
         bundle, owner_id = probe_owner(agent_id)
+        client_id = probe_client_id(bundle, agent_id, expected_client_id)
         try:
             result = await probe_jira(
-                bundle, agent_id, owner_id, expected_client_id, include_tools=include_tools
+                bundle,
+                agent_id,
+                owner_id,
+                client_id or expected_client_id,
+                include_tools=include_tools,
             )
         except JiraConfigConflict as exc:
             raise HTTPException(409, "Jira binding changed. Reload and retry.") from exc
@@ -303,12 +348,7 @@ def mount_jira_admin(
             gateway_request_id=result.gateway_request_id,
             tools=result.tools,
         )
-        bundle.audit_repo.user_event(
-            user.username,
-            CONNECTION_PROBE_ACTION,
-            target=agent_id,
-            payload=response.model_dump_json(exclude_none=True),
-        )
+        record_probe(bundle, user, CONNECTION_PROBE_ACTION, agent_id, client_id, response)
         return response
 
     @settings_router.post(
@@ -322,6 +362,7 @@ def mount_jira_admin(
         bundle, owner_id = probe_owner(agent_id)
         if not valid_jira_issue(body.project_key, body.issue_key):
             raise HTTPException(422, "Use a Jira issue key in the specified project")
+        client_id = probe_client_id(bundle, agent_id, body.expected_client_id)
         try:
             result = await probe_jira_issue(
                 bundle,
@@ -338,12 +379,7 @@ def mount_jira_admin(
             diagnostic=result.diagnostic,
             gateway_request_id=result.gateway_request_id,
         )
-        bundle.audit_repo.user_event(
-            user.username,
-            ISSUE_PROBE_ACTION,
-            target=agent_id,
-            payload=response.model_dump_json(exclude_none=True),
-        )
+        record_probe(bundle, user, ISSUE_PROBE_ACTION, agent_id, client_id, response)
         return response
 
     @settings_router.post(
@@ -358,6 +394,7 @@ def mount_jira_admin(
         bundle, owner_id = probe_owner(agent_id)
         if not valid_jira_project(body.project_key):
             raise HTTPException(422, "Use a valid Jira project key")
+        client_id = probe_client_id(bundle, agent_id, body.expected_client_id)
         try:
             result = await probe_jira_project(
                 bundle, agent_id, owner_id, body.project_key, body.expected_client_id
@@ -369,12 +406,7 @@ def mount_jira_admin(
             diagnostic=result.diagnostic,
             gateway_request_id=result.gateway_request_id,
         )
-        bundle.audit_repo.user_event(
-            user.username,
-            PROJECT_PROBE_ACTION,
-            target=agent_id,
-            payload=response.model_dump_json(exclude_none=True),
-        )
+        record_probe(bundle, user, PROJECT_PROBE_ACTION, agent_id, client_id, response)
         return response
 
     router.include_router(settings_router)

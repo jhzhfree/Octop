@@ -102,9 +102,9 @@ it("saves a gateway, binds a private expert, and tests the bound identity", asyn
   fireEvent.change(project, { target: { value: "plat" } });
   fireEvent.change(issue, { target: { value: "fin-42" } });
   fireEvent.click(run);
-  expect(
-    await screen.findByText("adminJira.issueProbe.invalidIssue"),
-  ).toBeVisible();
+  await waitFor(() =>
+    expect(screen.getByText("adminJira.issueProbe.invalidIssue")).toBeVisible(),
+  );
   expect(testIssue).not.toHaveBeenCalled();
   fireEvent.change(issue, { target: { value: "plat-42" } });
   fireEvent.click(run);

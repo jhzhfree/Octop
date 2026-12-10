@@ -5674,6 +5674,10 @@
       "open": "验收记录",
       "title": "Jira 验收记录 · {{expert}}",
       "empty": "此专家暂无 Jira 验收记录。",
+      "testedClient": "测试客户端",
+      "currentClient": "当前配置客户端",
+      "previousClient": "历史客户端",
+      "unknownClient": "未记录测试客户端",
       "more": "加载更早的记录",
       "retry": "重新加载",
       "kind": {

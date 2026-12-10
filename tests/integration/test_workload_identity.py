@@ -557,6 +557,7 @@ async def test_jira_issue_admin_probe_checks_employee_scope_without_returning_is
         "PLAT-42" not in row.payload and "Internal title" not in row.payload for row in activity
     )
     assert json.loads(activity[0].payload)["gateway_request_id"] == request_id
+    assert all(json.loads(row.payload)["client_id"] == client_id for row in activity)
     discovery = route + "/test"
     result = await client.post(discovery, headers=admin, params={"expected_client_id": "stale"})
     assert result.status_code == 409
@@ -577,6 +578,8 @@ async def test_jira_issue_admin_probe_checks_employee_scope_without_returning_is
     history = await client.get(route + "/test-history", headers=admin)
     assert history.json()["items"][0]["tools"] == permissions
     assert history.json()["items"][1]["tools"] is None
+    assert history.json()["current_client_id"] == client_id
+    assert all(row["client_id"] == client_id for row in history.json()["items"])
     assert await jira.discover_jira_read_tools(bundle, agent_id, owner_id, client_id) == {
         "get_jira_issue"
     }
@@ -599,7 +602,7 @@ async def test_jira_issue_admin_probe_checks_employee_scope_without_returning_is
         "gateway_request_id": request_id,
     }
     discovery_event = bundle.audit_repo.for_target(agent_id, ("jira.binding.test",), limit=1)[0]
-    assert json.loads(discovery_event.payload) == outcome.json()
+    assert json.loads(discovery_event.payload) == {**outcome.json(), "client_id": client_id}
     gateway_status = 503
     gateway_request_id = "untrusted header"
     outcome = await client.post(discovery, headers=admin)
@@ -613,6 +616,9 @@ async def test_jira_issue_admin_probe_checks_employee_scope_without_returning_is
     assert (await client.post(discovery, headers=admin, params={"include_tools": True})).json() == {
         "status": "unbound"
     }
+    history = (await client.get(route + "/test-history", headers=admin)).json()
+    assert history["current_client_id"] is None
+    assert [row["client_id"] for row in history["items"][:3]] == [None, None, client_id]
 
 
 async def test_jira_project_admin_probe_verifies_list_without_disclosing_issues(
@@ -715,7 +721,7 @@ async def test_jira_project_admin_probe_verifies_list_without_disclosing_issues(
         if diagnostic:
             expected["diagnostic"] = diagnostic
         assert result.status_code == 200 and result.json() == expected
-        expected_events.append(expected)
+        expected_events.append({**expected, "client_id": client_id})
     assert observed == [project for project, _, _ in cases]
     events = bundle.audit_repo.for_target(agent_id, ("jira.binding.test_project",), limit=10)
     assert [json.loads(event.payload) for event in events] == expected_events[::-1]
@@ -750,6 +756,7 @@ async def test_jira_probe_history_pages_and_projects_only_acceptance_metadata(id
                 "status": "empty",
                 "diagnostic": "unknown diagnostic",
                 "gateway_request_id": "raw private value",
+                "client_id": "invalid client value",
             }
         ),
     )
@@ -764,6 +771,7 @@ async def test_jira_probe_history_pages_and_projects_only_acceptance_metadata(id
                 "gateway_request_id": request_id,
                 "issues": [{"issue_key": "PLAT-42", "summary": "Internal title"}],
                 "tools": {"get_jira_issue": "available", "list_jira_issues": "discover_only"},
+                "client_id": client_id,
             }
         ),
     )
@@ -781,6 +789,7 @@ async def test_jira_probe_history_pages_and_projects_only_acceptance_metadata(id
     first = await client.get(path, headers=admin, params={"limit": 1})
     assert first.status_code == 200
     latest = first.json()
+    assert latest["current_client_id"] == client_id
     (entry,) = latest["items"]
     assert latest["next_before"] == entry["id"]
     assert isinstance(entry["id"], str) and entry["created_at"] > 0
@@ -793,6 +802,7 @@ async def test_jira_probe_history_pages_and_projects_only_acceptance_metadata(id
         "diagnostic": "jira_upstream_unavailable",
         "gateway_request_id": request_id,
         "tools": None,
+        "client_id": client_id,
     }
 
     audit.user_event(
@@ -810,6 +820,7 @@ async def test_jira_probe_history_pages_and_projects_only_acceptance_metadata(id
         path, headers=admin, params={"limit": 2, "before": latest["next_before"]}
     )
     notes = older.json()
+    assert notes["current_client_id"] == client_id
     assert notes["next_before"] is None
     assert [row["actor"] for row in notes["items"]] == ["issue-operator", "older-operator"]
     assert [row["kind"] for row in notes["items"]] == ["issue", "connection"]
@@ -817,12 +828,20 @@ async def test_jira_probe_history_pages_and_projects_only_acceptance_metadata(id
         row["status"] == "unknown"
         and row["diagnostic"] is None
         and row["gateway_request_id"] is None
+        and row["client_id"] is None
         for row in notes["items"]
     )
+    rebound = await client.put(route, headers=admin, json={"expected_client_id": client_id})
+    assert rebound.status_code == 200
+    replacement = rebound.json()["client_id"]
+    history = (await client.get(path, headers=admin)).json()
+    assert history["current_client_id"] == replacement != client_id
+    assert history["items"][1]["client_id"] == client_id
     assert (
-        await client.delete(route, headers=admin, params={"client_id": client_id})
+        await client.delete(route, headers=admin, params={"client_id": replacement})
     ).status_code == 204
     history = await client.get(path, headers=admin)
+    assert history.json()["current_client_id"] is None
     assert history.json()["items"][0]["tools"] is None
     assert [row["actor"] for row in history.json()["items"]] == [
         "new-operator",

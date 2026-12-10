@@ -24,6 +24,7 @@ export default function JiraProbeHistoryModal({
   const timeZone = useServerTimezone();
   const [page, setPage] = useState<{ before?: string }>({});
   const [items, setItems] = useState<JiraProbeHistory["items"]>([]);
+  const [currentClientId, setCurrentClientId] = useState<string | null>();
   const [next, setNext] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>();
@@ -40,6 +41,7 @@ export default function JiraProbeHistoryModal({
           page.before ? [...previous, ...result.items] : result.items,
         );
         setNext(result.next_before);
+        setCurrentClientId(result.current_client_id);
         setLoading(false);
       },
       (cause) => {
@@ -100,6 +102,27 @@ export default function JiraProbeHistoryModal({
                   {formatServerDateTime(entry.created_at, timeZone)}
                   {entry.actor && ` · ${entry.actor}`}
                 </Typography.Text>
+                {entry.client_id ? (
+                  <Space wrap>
+                    {t("adminJira.history.testedClient")}
+                    <Typography.Text copyable code>
+                      {entry.client_id}
+                    </Typography.Text>
+                    {currentClientId !== undefined && (
+                      <Tag>
+                        {t(
+                          entry.client_id === currentClientId
+                            ? "adminJira.history.currentClient"
+                            : "adminJira.history.previousClient",
+                        )}
+                      </Tag>
+                    )}
+                  </Space>
+                ) : (
+                  <Typography.Text type="secondary">
+                    {t("adminJira.history.unknownClient")}
+                  </Typography.Text>
+                )}
                 {entry.diagnostic && (
                   <Typography.Text>
                     {t(`adminJira.diagnostic.${entry.diagnostic}`)}

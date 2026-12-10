@@ -8,7 +8,7 @@ import re
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal, TypeGuard, cast
 from urllib.parse import urlsplit
 
 from cryptography.hazmat.primitives import serialization
@@ -116,6 +116,10 @@ def read_jira_settings(repos: RepoBundle) -> JiraSettings:
     return JiraSettings.load(repos.settings_repo.get(_SETTINGS))
 
 
+def valid_jira_client_id(value: object) -> TypeGuard[str]:
+    return isinstance(value, str) and _CLIENT.fullmatch(value) is not None
+
+
 def save_jira_endpoint(repos: RepoBundle, endpoint: str) -> None:
     endpoint = jira_endpoint(endpoint)
     raw = repos.settings_repo.get(_SETTINGS)
@@ -194,8 +198,7 @@ def legacy_jira() -> tuple[str | None, dict[str, tuple[str, str]]]:
         client_id, key_file = enrollment.get("client_id"), enrollment.get("key_file")
         if (
             enrollment.keys() != {"client_id", "key_file"}
-            or not isinstance(client_id, str)
-            or not _CLIENT.fullmatch(client_id)
+            or not valid_jira_client_id(client_id)
             or not isinstance(key_file, str)
             or not Path(key_file).is_absolute()
             or client_id in clients
