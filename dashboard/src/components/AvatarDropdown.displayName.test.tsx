@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: (key: string, options?: Record<string, string>) =>
+      key === "account.version" ? `版本：${options?.version ?? ""}` : key,
     i18n: { language: "zh" },
   }),
 }));
@@ -19,6 +20,14 @@ vi.mock("../hooks/useUserRole", () => ({
 
 vi.mock("../hooks/useIsMobile", () => ({
   useIsMobile: () => false,
+}));
+
+vi.mock("../hooks/useUpdateStatus", () => ({
+  useUpdateStatus: () => ({
+    status: { current_version: "1.2.3" },
+    hasUpdate: false,
+    refreshStatus: vi.fn(),
+  }),
 }));
 
 vi.mock("../context/LayoutModeContext", () => ({
@@ -95,6 +104,14 @@ describe("AvatarDropdown personal settings", () => {
     );
     expect(identity.querySelector("[data-testid='profile-avatar']")).toBeNull();
     expect(screen.getByTestId("avatar-picker")).toBeInTheDocument();
+  });
+
+  it("shows the current version under the account identity", async () => {
+    const view = userEvent.setup();
+    render(<AvatarDropdown user={user} placement="sidebar" />);
+    await view.click(screen.getByRole("button", { name: /Ada/ }));
+
+    expect(screen.getByText("版本：v1.2.3")).toBeInTheDocument();
   });
 
   it("opens settings and password as right drawers", async () => {

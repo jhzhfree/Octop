@@ -3944,6 +3944,7 @@
     "helpBuilding": "Under construction",
     "projectUrl": "Project",
     "checkUpdates": "Check for Updates",
+    "version": "Version: {{version}}",
     "username": "Username",
     "role": "Role",
     "roleAdmin": "Administrator",

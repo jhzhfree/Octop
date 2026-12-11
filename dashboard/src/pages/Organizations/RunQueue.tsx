@@ -1,7 +1,7 @@
 import RunDetails from "./RunDetails";
 import { useCurrentUser } from "../../hooks/useCurrentUser";
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Space, Typography } from "antd";
+import { Alert, Button, Tag, Typography } from "antd";
 import { useServerTimezone } from "../../hooks/useServerTimezone";
 import { formatServerDateTime } from "../../utils/formatMessageTime";
 import { useTranslation } from "react-i18next";
@@ -12,6 +12,7 @@ import {
   type QueueCategory,
   type RunQueue as Queue,
 } from "../../api/modules/runQueue";
+import styles from "./RunQueue.module.less";
 
 type WorkerOption = {
   worker_id: string;
@@ -122,7 +123,7 @@ function QueueSession({
     }
   };
   return (
-    <Space direction="vertical">
+    <section className={styles.root}>
       {canManage && detailRun && (
         <RunDetails
           key={`${organizationId}:${detailRun}`}
@@ -137,15 +138,32 @@ function QueueSession({
           }}
         />
       )}
-      <Typography.Title level={5}>{t("runQueue.title")}</Typography.Title>
-      <Alert type="info" message={t("runQueue.notice")} />
+      <div className={styles.header}>
+        <Typography.Title level={5} className={styles.title}>
+          {t("runQueue.title")}
+        </Typography.Title>
+      </div>
+      <Alert
+        type="info"
+        showIcon
+        message={t("runQueue.notice")}
+        className={styles.notice}
+      />
       {!canManage ? (
-        <Alert type="warning" message={t("runQueue.forbidden")} />
+        <Alert type="warning" showIcon message={t("runQueue.forbidden")} />
       ) : (
-        <>
+        <div className={styles.content}>
           {workers.length > 0 && (
-            <>
+            <div className={styles.field}>
+              <label
+                className={styles.label}
+                htmlFor={`run-queue-worker-${organizationId}`}
+              >
+                {t("runQueue.worker")}
+              </label>
               <select
+                id={`run-queue-worker-${organizationId}`}
+                className={styles.select}
                 aria-label={t("runQueue.worker")}
                 value={workerId ?? ""}
                 onChange={(event) => {
@@ -167,65 +185,105 @@ function QueueSession({
                     </option>
                   ))}
               </select>
-              <Typography.Text>{t("runQueue.workerScope")}</Typography.Text>
-            </>
+              <Typography.Text type="secondary" className={styles.fieldHint}>
+                {t("runQueue.workerScope")}
+              </Typography.Text>
+            </div>
           )}
-          <select
-            aria-label={t("runQueue.category")}
-            value={category}
-            onChange={(event) => {
-              setDetailRun(undefined);
-              sequence.current++;
-              busy.current = false;
-              setLoading(false);
-              setData(undefined);
-              setError(false);
-              setCategory(event.target.value as QueueCategory);
-            }}
-          >
-            {queueCategories.map((value) => (
-              <option key={value} value={value}>
-                {t(`runQueue.categories.${value}`)}
-              </option>
-            ))}
-          </select>
-          <Button loading={loading} onClick={() => void load()}>
-            {t("runQueue.refresh")}
-          </Button>
-          {error && <Alert type="error" message={t("runQueue.error")} />}
+          <div className={styles.toolbar}>
+            <div className={styles.field}>
+              <label
+                className={styles.label}
+                htmlFor={`run-queue-category-${organizationId}`}
+              >
+                {t("runQueue.category")}
+              </label>
+              <select
+                id={`run-queue-category-${organizationId}`}
+                className={styles.select}
+                aria-label={t("runQueue.category")}
+                value={category}
+                onChange={(event) => {
+                  setDetailRun(undefined);
+                  sequence.current++;
+                  busy.current = false;
+                  setLoading(false);
+                  setData(undefined);
+                  setError(false);
+                  setCategory(event.target.value as QueueCategory);
+                }}
+              >
+                {queueCategories.map((value) => (
+                  <option key={value} value={value}>
+                    {t(`runQueue.categories.${value}`)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <Button
+              type="primary"
+              loading={loading}
+              className={styles.refreshButton}
+              onClick={() => void load()}
+            >
+              {t("runQueue.refresh")}
+            </Button>
+          </div>
+          {error && (
+            <Alert type="error" showIcon message={t("runQueue.error")} />
+          )}
           {data && (
-            <>
-              <Typography.Text>
-                {t(`runQueue.actions.${category}`)}
-              </Typography.Text>
-              <Typography.Text>
-                {t("runQueue.asOf")}:{" "}
-                {formatServerDateTime(data.as_of, timeZone)} ({timeZone})
-              </Typography.Text>
+            <div className={styles.result}>
+              <div className={styles.resultMeta}>
+                <Typography.Text type="secondary">
+                  {t(`runQueue.actions.${category}`)}
+                </Typography.Text>
+                <Typography.Text type="secondary" className={styles.asOf}>
+                  {t("runQueue.asOf")}:{" "}
+                  {formatServerDateTime(data.as_of, timeZone)} ({timeZone})
+                </Typography.Text>
+              </div>
               {data.items.length === 0 ? (
-                <Typography.Text>{t("runQueue.empty")}</Typography.Text>
+                <div className={styles.empty}>{t("runQueue.empty")}</div>
               ) : (
-                <ul>
+                <div className={styles.list}>
                   {data.items.map((item) => (
-                    <li key={item.run_id}>
-                      <Button onClick={() => setDetailRun(item.run_id)}>
+                    <div className={styles.item} key={item.run_id}>
+                      <Button
+                        type="link"
+                        size="small"
+                        className={styles.runButton}
+                        onClick={() => setDetailRun(item.run_id)}
+                      >
                         {item.run_id}
-                      </Button>{" "}
-                      · {t(`runQueue.categories.${category}`)} ·{" "}
-                      {formatServerDateTime(item.created_at, timeZone)}
-                    </li>
+                      </Button>
+                      <Tag className={styles.categoryTag}>
+                        {t(`runQueue.categories.${category}`)}
+                      </Tag>
+                      <Typography.Text
+                        type="secondary"
+                        className={styles.itemTime}
+                      >
+                        {formatServerDateTime(item.created_at, timeZone)}
+                      </Typography.Text>
+                    </div>
                   ))}
-                </ul>
+                </div>
               )}
               {data.next_before !== null && (
-                <Button onClick={() => void load(data.next_before!)}>
-                  {t("runQueue.next")}
-                </Button>
+                <div className={styles.pagination}>
+                  <Button
+                    size="small"
+                    onClick={() => void load(data.next_before!)}
+                  >
+                    {t("runQueue.next")}
+                  </Button>
+                </div>
               )}
-            </>
+            </div>
           )}
-        </>
+        </div>
       )}
-    </Space>
+    </section>
   );
 }

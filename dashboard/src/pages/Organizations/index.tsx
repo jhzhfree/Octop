@@ -15,6 +15,7 @@ import {
 import {
   Button,
   Card,
+  Divider,
   Empty,
   Form,
   Input,
@@ -1780,21 +1781,27 @@ export default function OrganizationsPage() {
                   (worker) => worker.organization_id === organizationId,
                 )}
               />
-              <GoalHandoffs
-                organizationId={organizationId}
-                canManage={canManage}
-                onOpenWorker={(id) => {
-                  setActiveTab("digital-workers");
-                  setSelectedWorker(
-                    digitalWorkers.find((w) => w.worker_id === id),
-                  );
-                }}
-              />
-              <OrganizationProgress
-                key={organizationId}
-                organizationId={organizationId}
-                canManage={canManage}
-              />
+              <Divider style={{ margin: "16px 0" }} />
+              <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                <GoalHandoffs
+                  organizationId={organizationId}
+                  canManage={canManage}
+                  onOpenWorker={(id) => {
+                    setActiveTab("digital-workers");
+                    setSelectedWorker(
+                      digitalWorkers.find((w) => w.worker_id === id),
+                    );
+                  }}
+                />
+              </div>
+              <Divider style={{ margin: "16px 0" }} />
+              <div style={{ display: "block", width: "100%" }}>
+                <OrganizationProgress
+                  key={organizationId}
+                  organizationId={organizationId}
+                  canManage={canManage}
+                />
+              </div>
             </Card>
           )}
 

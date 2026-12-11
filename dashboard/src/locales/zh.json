@@ -3944,6 +3944,7 @@
     "helpBuilding": "正在建设中",
     "projectUrl": "项目地址",
     "checkUpdates": "检查更新",
+    "version": "版本：{{version}}",
     "username": "用户名",
     "role": "角色",
     "roleAdmin": "管理员",

@@ -89,6 +89,24 @@ export function useBrowserStream() {
     callbacksRef.current?.onStatusChange?.(s);
   }, []);
 
+  /** Detach and close the current socket without letting stale events update state. */
+  const closeSocket = useCallback(() => {
+    const ws = wsRef.current;
+    if (!ws) return;
+    ws.onopen = null;
+    ws.onmessage = null;
+    ws.onerror = null;
+    ws.onclose = null;
+    if (ws.readyState < WebSocket.CLOSING) {
+      try {
+        ws.close();
+      } catch {
+        // ignore
+      }
+    }
+    wsRef.current = null;
+  }, []);
+
   /** Connect WebSocket and start the browser. */
   const connect = useCallback(
     (
@@ -101,10 +119,9 @@ export function useBrowserStream() {
       callbacksRef.current = callbacks;
       updateStatus("connecting");
 
-      // Close any existing connection
-      if (wsRef.current && wsRef.current.readyState < WebSocket.CLOSING) {
-        wsRef.current.close();
-      }
+      // A socket closed while CONNECTING still fires `error`. Detach its
+      // handlers first so a superseded connection cannot fail the new one.
+      closeSocket();
 
       const wsUrl = buildWsUrl(width, height, options.bridgeConnectionId);
       let ws: WebSocket;
@@ -115,8 +132,10 @@ export function useBrowserStream() {
         updateStatus("error");
         return;
       }
+      wsRef.current = ws;
 
       ws.onopen = () => {
+        if (wsRef.current !== ws) return;
         const startMsg: Record<string, unknown> = {
           type: "start",
           url,
@@ -132,6 +151,7 @@ export function useBrowserStream() {
       };
 
       ws.onmessage = (ev) => {
+        if (wsRef.current !== ws) return;
         try {
           const msg = JSON.parse(ev.data as string) as {
             type: string;
@@ -182,10 +202,12 @@ export function useBrowserStream() {
       };
 
       ws.onerror = () => {
+        if (wsRef.current !== ws) return;
         updateStatus("error");
       };
 
       ws.onclose = () => {
+        if (wsRef.current !== ws) return;
         if (
           statusRef.current !== "stopped" &&
           statusRef.current !== "idle" &&
@@ -196,10 +218,8 @@ export function useBrowserStream() {
         // Don't clear tabs on close — this preserves the tab bar state
         // during auto-reconnect so it doesn't flash empty.
       };
-
-      wsRef.current = ws;
     },
-    [updateStatus],
+    [updateStatus, closeSocket],
   );
 
   /** Send a user input event to the remote browser. */
@@ -253,30 +273,17 @@ export function useBrowserStream() {
 
   /** Disconnect WebSocket completely. */
   const disconnect = useCallback(() => {
-    if (wsRef.current) {
-      try {
-        wsRef.current.close();
-      } catch {
-        // ignore
-      }
-      wsRef.current = null;
-    }
+    closeSocket();
     updateStatus("idle");
     setTabs([]);
-  }, [updateStatus]);
+  }, [closeSocket, updateStatus]);
 
   // Cleanup on unmount
   useEffect(() => {
     return () => {
-      if (wsRef.current) {
-        try {
-          wsRef.current.close();
-        } catch {
-          // ignore
-        }
-      }
+      closeSocket();
     };
-  }, []);
+  }, [closeSocket]);
 
   return {
     status,

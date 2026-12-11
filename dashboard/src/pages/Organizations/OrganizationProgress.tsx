@@ -86,7 +86,7 @@ function ProgressSession({
   };
   const data = visible?.data;
   return (
-    <Space direction="vertical">
+    <Space direction="vertical" style={{ display: "flex", width: "100%" }}>
       <Typography.Title level={5}>
         {zh ? "组织运行进展" : "Organization run progress"}
       </Typography.Title>

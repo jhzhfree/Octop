@@ -40,6 +40,7 @@ import {
 } from "../utils/passwordPolicy";
 import { useUserRole } from "../hooks/useUserRole";
 import { useIsMobile } from "../hooks/useIsMobile";
+import { useUpdateStatus } from "../hooks/useUpdateStatus";
 import ThemeSwitcher from "./ThemeSwitcher";
 import PaletteSwitcher from "./PaletteSwitcher";
 import type { OctopUser } from "../api/modules/auth";
@@ -105,6 +106,7 @@ export default function AvatarDropdown({
   const navigate = useNavigate();
   const role = useUserRole();
   const isMobile = useIsMobile();
+  const { status: updateStatus } = useUpdateStatus();
   const { layoutMode, setLayoutMode } = useLayoutMode();
   const [menuOpen, setMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -356,6 +358,13 @@ export default function AvatarDropdown({
         </div>
         {user?.username && (
           <span className={styles.menuHandle}>@{user.username}</span>
+        )}
+        {updateStatus?.current_version && (
+          <span className={styles.menuVersion}>
+            {t("account.version", {
+              version: `v${updateStatus.current_version}`,
+            })}
+          </span>
         )}
       </div>
 

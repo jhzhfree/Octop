@@ -1,0 +1,152 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.title {
+  margin: 0 !important;
+  font-size: 15px !important;
+  line-height: 22px !important;
+}
+
+.notice {
+  margin: 0;
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.label {
+  color: var(--fn-text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.select {
+  height: 32px;
+  min-width: 180px;
+  padding: 0 8px;
+  border: 1px solid var(--fn-border-secondary);
+  border-radius: 6px;
+  background: var(--fn-bg-primary);
+  color: var(--fn-text-primary);
+  font-size: 13px;
+  outline: none;
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
+
+  &:hover,
+  &:focus {
+    border-color: var(--fn-color-primary, #1677ff);
+  }
+
+  &:focus {
+    box-shadow: 0 0 0 2px
+      color-mix(in srgb, var(--fn-color-primary, #1677ff) 16%, transparent);
+  }
+}
+
+.fieldHint {
+  flex-basis: 100%;
+  font-size: 12px;
+}
+
+.toolbar {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.refreshButton {
+  align-self: flex-end;
+}
+
+.result {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--fn-border-secondary);
+  border-radius: 8px;
+  background: var(--fn-bg-secondary);
+}
+
+.resultMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.asOf,
+.itemTime {
+  font-variant-numeric: tabular-nums;
+}
+
+.empty {
+  padding: 20px 12px;
+  border: 1px dashed var(--fn-border-secondary);
+  border-radius: 6px;
+  color: var(--fn-text-tertiary);
+  font-size: 13px;
+  text-align: center;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  border: 1px solid var(--fn-border-secondary);
+  border-radius: 6px;
+  background: var(--fn-bg-primary);
+}
+
+.runButton {
+  padding: 0 !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
+.categoryTag {
+  margin: 0;
+  font-size: 11px;
+}
+
+.itemTime {
+  margin-left: auto;
+  font-size: 12px;
+}
+
+.pagination {
+  display: flex;
+  justify-content: flex-end;
+}
