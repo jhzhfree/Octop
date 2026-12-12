@@ -1,8 +1,8 @@
 """Revoke a JWT session family, including its sliding-renewal descendants.
 
 No raw token is stored. Tombstones are not pruned because a sliding family has
-no fixed expiry. In-flight requests and already-established streams are not
-cancelled by revocation; new authentication checks always consult the database.
+no fixed expiry. Authentication checks on new requests and long-lived chat
+connections consult the database.
 """
 
 from __future__ import annotations

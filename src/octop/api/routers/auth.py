@@ -261,7 +261,7 @@ async def logout(
 ) -> Response:
     """Revoke this login and its sliding tokens, without signing out other sessions.
 
-    Already admitted requests and open streams are not interrupted.
+    Dashboard chat connections revalidate their access while open.
     """
     raw = extract_raw_token(
         authorization=request.headers.get("authorization"),

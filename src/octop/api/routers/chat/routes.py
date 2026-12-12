@@ -3,14 +3,21 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from contextlib import aclosing
+from functools import partial
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from octop.api.common.agent import assert_agent_access
-from octop.api.deps import current_user, get_server
+from octop.api.deps import current_user, extract_raw_token, get_server
+from octop.api.routers.chat.access import (
+    check_chat_access,
+    resolve_agent_chat_user,
+    stream_authorized_chat_frames,
+)
 from octop.api.routers.chat.models import HitlResumeBody, PolishBody
 from octop.api.routers.chat.sse import format_sse
 from octop.i18n.domains.stream import format_stream_error
@@ -117,7 +124,7 @@ async def iter_dashboard_hitl_resume_sse(
     channel_type: str,
     locale: str,
     is_disconnected: Callable[[], Awaitable[bool]],
-) -> AsyncIterator[str]:
+) -> AsyncGenerator[str, None]:
     """Stream dashboard HITL resume chunks and persist any nested ``hitl_required``.
 
     Follow-up interrupts during resume must land in the pending store so history
@@ -166,23 +173,27 @@ async def iter_dashboard_hitl_resume_sse(
             "rejected" if rejected else "approved",
         )
     try:
-        async for chunk in processor.iter_hitl_resume_chunks(
+        chunks = processor.iter_hitl_resume_chunks(
             agent_id=agent_id,
             thread_id=thread_id,
             user_id=user_id,
             decisions=decisions,
-        ):
-            if not disconnected:
-                disconnected = await is_disconnected()
-            if isinstance(chunk, dict) and chunk.get("type") == "hitl_required":
-                request_payload = chunk.get("request")
-                if isinstance(request_payload, dict):
-                    request_payload = normalize_hitl_request(request_payload)
-                    record = hitl_coordinator.register_from_request(request_payload, ctx=hitl_ctx)
-                    request_payload["pending_id"] = record.pending_id
-                    chunk["request"] = request_payload
-            if not disconnected:
-                yield format_sse("chunk", chunk)
+        )
+        async with aclosing(chunks):
+            async for chunk in chunks:
+                if not disconnected:
+                    disconnected = await is_disconnected()
+                if isinstance(chunk, dict) and chunk.get("type") == "hitl_required":
+                    request_payload = chunk.get("request")
+                    if isinstance(request_payload, dict):
+                        request_payload = normalize_hitl_request(request_payload)
+                        record = hitl_coordinator.register_from_request(
+                            request_payload, ctx=hitl_ctx
+                        )
+                        request_payload["pending_id"] = record.pending_id
+                        chunk["request"] = request_payload
+                if not disconnected:
+                    yield format_sse("chunk", chunk)
         if not disconnected:
             yield format_sse("chunk", {"type": "done"})
     except Exception as exc:
@@ -207,9 +218,11 @@ def _dashboard_hitl_stream_context(
     if pending is not None:
         return pending.session_key, pending.channel_type
     row = server.app_runtime.gateway.thread_registry.get_thread(thread_id)
-    if row is not None:
-        return row.session_key, row.channel_type or "dashboard"
-    return f"{agent_id}:dashboard:{user_id}:dm", "dashboard"
+    if row is None or row.agent_id != agent_id:
+        raise OctopError(ErrorCode.AGENT_NOT_FOUND, f"thread {thread_id!r} not found")
+    if row.user_id != user_id:
+        raise OctopError(ErrorCode.FORBIDDEN, "thread not owned by user")
+    return row.session_key, row.channel_type or "dashboard"
 
 
 @router.post("/agents/{agent_id}/chat/hitl/resume", summary="Resume HITL approval (SSE)")
@@ -217,11 +230,18 @@ async def resume_hitl(
     agent_id: str,
     body: HitlResumeBody,
     request: Request,
-    user: Any = Depends(current_user),
+    _: Any = Depends(current_user),
     server: Any = Depends(get_server),
 ) -> StreamingResponse:
     """Resume a paused human-in-the-loop tool approval and stream subsequent chunks."""
-    assert_agent_access(server, agent_id, user)
+    token = extract_raw_token(
+        authorization=request.headers.get("authorization"),
+        access_token=request.query_params.get("access_token"),
+    )
+    if not token:
+        raise OctopError(ErrorCode.AUTH_FAILED, "missing credentials")
+    check = partial(resolve_agent_chat_user, server, agent_id, token)
+    user = await check_chat_access(check)
     processor = server.app_runtime.gateway.processor
     hitl_coordinator = processor.hitl_coordinator
     requested_id = (body.pending_id or "").strip()
@@ -260,7 +280,8 @@ async def resume_hitl(
         hitl_coordinator.session_policies.set(body.thread_id, body.hitl_policy.model_dump())
 
     async def gen() -> AsyncIterator[str]:
-        async for frame in iter_dashboard_hitl_resume_sse(
+        locale = resolve_request_locale(request)
+        frames = iter_dashboard_hitl_resume_sse(
             processor=processor,
             hitl_coordinator=hitl_coordinator,
             agent_id=agent_id,
@@ -270,10 +291,17 @@ async def resume_hitl(
             pending=pending,
             session_key=session_key,
             channel_type=channel_type,
-            locale=resolve_request_locale(request),
+            locale=locale,
             is_disconnected=request.is_disconnected,
-        ):
-            yield frame
+        )
+        try:
+            async with aclosing(stream_authorized_chat_frames(frames, check)) as stream:
+                async for frame in stream:
+                    yield frame
+        except OctopError as exc:
+            yield format_sse(
+                "chunk", {"type": "error", "message": format_stream_error(exc, locale)}
+            )
 
     return StreamingResponse(gen(), media_type="text/event-stream")
 

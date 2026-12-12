@@ -112,10 +112,16 @@ def _decode(server: OctopServer, token: str) -> dict[str, Any]:
         raise OctopError(ErrorCode.AUTH_FAILED, "invalid token") from exc
 
 
-def resolve_user_from_token(server: OctopServer, token: str) -> User:
+def resolve_user_from_token(server: OctopServer, token: str, *, fresh: bool = False) -> User:
     payload = _decode(server, token)
     assert server.user_manager is not None
-    user = server.user_manager.get_by_id(int(payload["sub"]))
+    user_id = int(payload["sub"])
+    if fresh:
+        row = server.user_manager.get_row(user_id)
+        if row is None or row.disabled:
+            raise OctopError(ErrorCode.USER_DISABLED, "user not active")
+        return User(row.id, row.username, row.role, row.display_name, row.locale, row.permissions)
+    user = server.user_manager.get_by_id(user_id)
     if user is None:
         raise OctopError(ErrorCode.USER_DISABLED, "user not active")
     return user

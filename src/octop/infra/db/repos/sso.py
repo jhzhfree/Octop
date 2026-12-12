@@ -337,7 +337,7 @@ class SsoRepo:
         self, login_code: str, *, provider_id: int | None = None
     ) -> dict[str, int] | None:
         provider_filter = " AND provider_id = ?" if provider_id is not None else ""
-        params = (now_ts(), login_code, now_ts())
+        params: tuple[int | str, ...] = (now_ts(), login_code, now_ts())
         if provider_id is not None:
             params = (*params, provider_id)
         with self._db.transaction() as conn:

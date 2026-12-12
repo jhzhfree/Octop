@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -12,6 +13,10 @@ import httpx
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
+from octop.api.routers.chat import access as chat_access
+from octop.infra.agents.security.hitl_session import current_hitl_thread_id
+from octop.infra.auth.tokens import decode_token
+from octop.infra.db.repos.auth_session_revocations import AuthSessionRevocationRepo
 from tests.support.app import octop_client
 from tests.support.auth import (
     auth_header,
@@ -21,7 +26,7 @@ from tests.support.auth import (
     seed_openai_provider,
 )
 from tests.support.fakes import FakeHarnessAgent
-from tests.support.http import chat_ws_path, ws_connect
+from tests.support.http import chat_ws_path, ws_connect, ws_token
 
 
 def _chat_ws(c: httpx.AsyncClient, aid: str, auth: dict[str, str]) -> Any:
@@ -105,6 +110,189 @@ async def test_ws_rebind_after_disconnect_receives_later_chunks(env: Any) -> Non
     contents = [f.get("content") for f in frames if f.get("type") == "token"]
     assert "second" in contents
     assert frames[-1].get("type") == "done"
+
+
+async def test_logout_closes_open_chat_and_preserves_independent_session(
+    env: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    c, srv, _fake, alice_auth, _bob_auth, aid = env
+    monkeypatch.setattr(chat_access, "ACCESS_RECHECK_SECONDS", 0.03)
+    independent = await auth_header(c, username="alice")
+    thread = await c.post(f"/api/agents/{aid}/threads", headers=alice_auth)
+    tid = thread.json()["thread_id"]
+    gate = asyncio.Event()
+    agent = srv.app_runtime.agent_registry.get_agent(aid)
+
+    async def slow_stream(_request: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+        yield {"type": "token", "node": "agent", "content": "first"}
+        await gate.wait()
+        yield {"type": "token", "node": "agent", "content": "second"}
+
+    agent.stream = slow_stream
+    try:
+        async with _chat_ws(c, aid, alice_auth) as revoked, _chat_ws(c, aid, independent) as kept:
+            await revoked.send_json({"type": "user_turn", "thread_id": tid, "text": "begin"})
+            assert (await revoked.receive_json())["content"] == "first"
+            await kept.send_json({"type": "subscribe", "thread_id": tid})
+            assert (await kept.receive_json())["active"] is True
+
+            assert (await c.post("/api/auth/logout", headers=alice_auth)).status_code == 204
+            with pytest.raises(WebSocketDisconnect) as closed:
+                await revoked.receive_json(timeout=2)
+            assert closed.value.code == 4001
+
+            gate.set()
+            assert [frame["type"] for frame in await kept.drain_turn()] == ["token", "done"]
+    finally:
+        gate.set()
+
+
+async def test_unsharing_agent_closes_peer_chat(env: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    c, _srv, _fake, alice_auth, bob_auth, aid = env
+    monkeypatch.setattr(chat_access, "ACCESS_RECHECK_SECONDS", 0.03)
+    shared = await c.patch(f"/api/agents/{aid}", headers=alice_auth, json={"is_shared": True})
+    assert shared.status_code == 200
+    async with _chat_ws(c, aid, bob_auth) as peer:
+        hidden = await c.patch(f"/api/agents/{aid}", headers=alice_auth, json={"is_shared": False})
+        assert hidden.status_code == 200
+        with pytest.raises(WebSocketDisconnect) as closed:
+            await peer.receive_json(timeout=2)
+        assert closed.value.code == 4003
+
+
+async def test_disabled_account_cannot_submit_from_open_socket(
+    env: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    c, srv, _fake, alice_auth, _bob_auth, aid = env
+    monkeypatch.setattr(chat_access, "ACCESS_RECHECK_SECONDS", 60)
+    alice = await c.get("/api/auth/me", headers=alice_auth)
+    async with _chat_ws(c, aid, alice_auth) as socket:
+        # Simulate a persisted disable made by a different worker.
+        srv.services.user_repo.set_disabled(alice.json()["id"], True)
+        await socket.send_json({"type": "user_turn", "text": "cannot dispatch"})
+        with pytest.raises(WebSocketDisconnect) as closed:
+            await socket.receive_json(timeout=2)
+        assert closed.value.code == 4001
+
+
+async def test_expired_token_closes_open_chat(env: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    c, srv, _fake, alice_auth, _bob_auth, aid = env
+    monkeypatch.setattr(chat_access, "ACCESS_RECHECK_SECONDS", 0.03)
+    claims = decode_token(srv.services.secret_repo.get("jwt"), ws_token(alice_auth))
+    clock = MagicMock(wraps=datetime)
+    clock.now.return_value = datetime.fromtimestamp(claims["exp"], tz=UTC)
+
+    async with _chat_ws(c, aid, alice_auth) as socket:
+        monkeypatch.setattr("jwt.api_jwt.datetime", clock)
+        with pytest.raises(WebSocketDisconnect) as closed:
+            await socket.receive_json(timeout=2)
+        assert closed.value.code == 4001
+        assert closed.value.reason == "auth: TOKEN_EXPIRED"
+
+
+async def test_session_storage_failure_closes_open_chat(
+    env: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    c, _srv, _fake, alice_auth, _bob_auth, aid = env
+    monkeypatch.setattr(chat_access, "ACCESS_RECHECK_SECONDS", 0.03)
+
+    def unavailable(*_args: Any) -> bool:
+        raise RuntimeError("session storage unavailable")
+
+    async with _chat_ws(c, aid, alice_auth) as socket:
+        monkeypatch.setattr(AuthSessionRevocationRepo, "is_revoked", unavailable)
+        with pytest.raises(WebSocketDisconnect) as closed:
+            await socket.receive_json(timeout=2)
+        assert closed.value.code == 1011
+        assert closed.value.reason == "INTERNAL_ERROR"
+
+
+async def test_hitl_stream_keeps_thread_context(env: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    c, srv, _fake, alice_auth, _bob_auth, aid = env
+    thread = await c.post(f"/api/agents/{aid}/threads", headers=alice_auth)
+    tid = thread.json()["thread_id"]
+    agent = srv.app_runtime.agent_registry.get_agent(aid)
+
+    async def resume(
+        thread_id: str, _decisions: list[dict[str, Any]]
+    ) -> AsyncIterator[dict[str, Any]]:
+        for content in ("first response", "second response"):
+            assert current_hitl_thread_id() == thread_id
+            yield {"type": "token", "content": content}
+
+    monkeypatch.setattr(agent, "resume_hitl", resume, raising=False)
+    response = await c.post(
+        f"/api/agents/{aid}/chat/hitl/resume",
+        headers=alice_auth,
+        json={"thread_id": tid, "decisions": [{"type": "respond", "message": "continue"}]},
+    )
+
+    assert response.status_code == 200
+    assert "first response" in response.text
+    assert "second response" in response.text
+    assert '"type": "error"' not in response.text
+
+
+async def test_hitl_resume_requires_ownership_of_shared_agent_thread(env: Any) -> None:
+    c, _srv, _fake, alice_auth, bob_auth, aid = env
+    shared = await c.patch(f"/api/agents/{aid}", headers=alice_auth, json={"is_shared": True})
+    assert shared.status_code == 200
+    thread = await c.post(f"/api/agents/{aid}/threads", headers=alice_auth)
+    response = await c.post(
+        f"/api/agents/{aid}/chat/hitl/resume",
+        headers=bob_auth,
+        json={
+            "thread_id": thread.json()["thread_id"],
+            "decisions": [{"type": "respond", "message": "continue"}],
+        },
+    )
+
+    assert response.status_code == 403
+
+
+async def test_logout_ends_hitl_stream_waiting_for_next_frame(
+    env: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    c, srv, _fake, alice_auth, _bob_auth, aid = env
+    monkeypatch.setattr(chat_access, "ACCESS_RECHECK_SECONDS", 0.03)
+    thread = await c.post(f"/api/agents/{aid}/threads", headers=alice_auth)
+    tid = thread.json()["thread_id"]
+    agent = srv.app_runtime.agent_registry.get_agent(aid)
+    waiting = asyncio.Event()
+    finish = asyncio.Event()
+    released = asyncio.Event()
+
+    async def resume(
+        thread_id: str, _decisions: list[dict[str, Any]]
+    ) -> AsyncIterator[dict[str, Any]]:
+        try:
+            yield {"type": "token", "content": "before logout"}
+            waiting.set()
+            await finish.wait()
+            yield {"type": "token", "content": "after logout"}
+        finally:
+            assert current_hitl_thread_id() == thread_id
+            released.set()
+
+    monkeypatch.setattr(agent, "resume_hitl", resume, raising=False)
+    response = asyncio.create_task(
+        c.post(
+            f"/api/agents/{aid}/chat/hitl/resume",
+            headers=alice_auth,
+            json={"thread_id": tid, "decisions": [{"type": "respond", "message": "continue"}]},
+        )
+    )
+    try:
+        await asyncio.wait_for(waiting.wait(), timeout=2)
+        assert (await c.post("/api/auth/logout", headers=alice_auth)).status_code == 204
+        delivered = await asyncio.wait_for(response, timeout=2)
+        assert delivered.status_code == 200
+        assert "before logout" in delivered.text
+        assert "after logout" not in delivered.text
+        assert released.is_set()
+    finally:
+        finish.set()
+        await asyncio.gather(response, return_exceptions=True)
 
 
 async def _turn_with_second_subscriber(

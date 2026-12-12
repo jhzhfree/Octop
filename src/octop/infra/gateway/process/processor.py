@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import aclosing
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -1252,7 +1253,7 @@ class GlobalProcessor:
         thread_id: str,
         user_id: int,
         decisions: list[dict[str, Any]],
-    ) -> AsyncIterator[dict[str, Any]]:
+    ) -> AsyncGenerator[dict[str, Any], None]:
         """Resume a dashboard HITL turn with the normal history bookkeeping."""
         usage_tracker = UsageTracker()
         history_tracker = await self._begin_history(agent_id, thread_id, {}, resume=True)
@@ -1263,33 +1264,31 @@ class GlobalProcessor:
         saw_tool_call = False
         emitted_tool_error_ids: set[str] = set()
         try:
-            async for chunk in self._agent_manager.resume_hitl(
-                agent_id,
-                thread_id,
-                decisions,
-            ):
-                usage_tracker.observe(chunk)
-                history_tracker.observe(chunk)
-                from octop.infra.history.recorder import flush_tracker  # noqa: PLC0415
+            resume = self._agent_manager.resume_hitl(agent_id, thread_id, decisions)
+            async with aclosing(resume):
+                async for chunk in resume:
+                    usage_tracker.observe(chunk)
+                    history_tracker.observe(chunk)
+                    from octop.infra.history.recorder import flush_tracker  # noqa: PLC0415
 
-                await flush_tracker(history_tracker)
-                self._observe_trajectory(
-                    agent_id=agent_id,
-                    thread_id=thread_id,
-                    chunk=chunk,
-                    enabled=traj_on,
-                )
-                if chunk.get("type") == "tool_call_chunk":
-                    saw_tool_call = True
-                if chunk.get("type") == "tool_result":
-                    log_failed_tool_results(
-                        chunk,
+                    await flush_tracker(history_tracker)
+                    self._observe_trajectory(
                         agent_id=agent_id,
                         thread_id=thread_id,
-                        seen=emitted_tool_error_ids,
-                        live=saw_tool_call,
+                        chunk=chunk,
+                        enabled=traj_on,
                     )
-                yield _maybe_stamp_team_host(chunk, agent_id, team_host)
+                    if chunk.get("type") == "tool_call_chunk":
+                        saw_tool_call = True
+                    if chunk.get("type") == "tool_result":
+                        log_failed_tool_results(
+                            chunk,
+                            agent_id=agent_id,
+                            thread_id=thread_id,
+                            seen=emitted_tool_error_ids,
+                            live=saw_tool_call,
+                        )
+                    yield _maybe_stamp_team_host(chunk, agent_id, team_host)
             completed = True
         except Exception as exc:
             await self._record_stream_error(

@@ -2,18 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import logging
 import uuid
+from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import Any
 
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 from starlette.websockets import WebSocketState
 
-from octop.api.common.agent import assert_agent_access
 from octop.api.deps import resolve_user_from_token
+from octop.api.routers.chat.access import (
+    check_chat_access,
+    resolve_agent_chat_user,
+    wait_for_chat_access_loss,
+)
 from octop.api.routers.chat.models import UserTurnWsFrame
 from octop.api.routers.chat.sse import json_chunk_default
 from octop.api.routers.chat.turn import (
@@ -22,12 +29,48 @@ from octop.api.routers.chat.turn import (
     turn_has_content,
 )
 from octop.infra.bridge.ids import parse_bridge_agent_id
-from octop.infra.errors import OctopError
+from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.gateway.ws import WS_CHANNEL_ID
+from octop.infra.users.identity import User
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+async def _close_for_access_loss(websocket: WebSocket, error: OctopError) -> None:
+    code = {
+        ErrorCode.AUTH_FAILED: 4001,
+        ErrorCode.TOKEN_EXPIRED: 4001,
+        ErrorCode.USER_DISABLED: 4001,
+        ErrorCode.FORBIDDEN: 4003,
+        ErrorCode.BRIDGE_NOT_FOUND: 4003,
+        ErrorCode.AGENT_NOT_FOUND: 4404,
+    }.get(error.code, 1011)
+    reason = f"auth: {error.code.value}" if code == 4001 else error.code.value
+    with contextlib.suppress(RuntimeError, WebSocketDisconnect):
+        await websocket.close(code=code, reason=reason)
+
+
+async def _relay_while_authorized(
+    websocket: WebSocket,
+    check: Callable[[], User],
+    relay: Callable[[], Awaitable[None]],
+) -> None:
+    watch = asyncio.create_task(wait_for_chat_access_loss(check))
+    receiving = asyncio.ensure_future(relay())
+    try:
+        done, _ = await asyncio.wait((watch, receiving), return_when=asyncio.FIRST_COMPLETED)
+        if watch in done:
+            await _close_for_access_loss(websocket, watch.result())
+        else:
+            receiving.result()
+    except OctopError as exc:
+        await _close_for_access_loss(websocket, exc)
+    finally:
+        watch.cancel()
+        receiving.cancel()
+        await asyncio.gather(watch, receiving, return_exceptions=True)
 
 
 @router.websocket("/agents/{agent_id}/chat/ws")
@@ -42,15 +85,23 @@ async def dashboard_chat_ws(
         await websocket.close(code=4001, reason="missing token")
         return
 
-    try:
-        user = resolve_user_from_token(server, token)
-    except OctopError as exc:
-        await websocket.close(code=4001, reason=f"auth: {exc.code.value}")
-        return
-
     bridge_ref = parse_bridge_agent_id(agent_id)
     if bridge_ref is not None:
-        await _bridge_chat_ws(websocket, server=server, user=user, ref=bridge_ref)
+        try:
+            user = await check_chat_access(
+                partial(resolve_user_from_token, server, token, fresh=True)
+            )
+        except OctopError as exc:
+            await _close_for_access_loss(websocket, exc)
+            return
+        await _bridge_chat_ws(websocket, server=server, user=user, token=token, ref=bridge_ref)
+        return
+
+    check = partial(resolve_agent_chat_user, server, agent_id, token)
+    try:
+        await check_chat_access(check)
+    except OctopError as exc:
+        await _close_for_access_loss(websocket, exc)
         return
 
     assert server.app_runtime is not None  # noqa: S101
@@ -59,15 +110,6 @@ async def dashboard_chat_ws(
     channel_manager = gateway.channel_manager
     if channel_manager is None:
         await websocket.close(code=1011, reason="gateway not ready")
-        return
-
-    try:
-        assert_agent_access(server, agent_id, user)
-    except OctopError as exc:
-        from octop.infra.errors import ErrorCode  # noqa: PLC0415
-
-        code = 4003 if exc.code == ErrorCode.FORBIDDEN else 4404
-        await websocket.close(code=code, reason=str(exc.code.value))
         return
 
     connection_id = uuid.uuid4().hex
@@ -82,7 +124,7 @@ async def dashboard_chat_ws(
 
     hub.register(connection_id, send_frame)
 
-    try:
+    async def relay() -> None:
         while websocket.application_state == WebSocketState.CONNECTED:
             raw = await websocket.receive_text()
             try:
@@ -97,6 +139,7 @@ async def dashboard_chat_ws(
             if msg_type == "ping":
                 await send_frame({"type": "pong"})
                 continue
+            user = await check_chat_access(check)
 
             if msg_type == "subscribe":
                 thread_id = str(payload.get("thread_id") or "").strip()
@@ -173,6 +216,8 @@ async def dashboard_chat_ws(
             hub.subscribe(prepared.thread_id, connection_id)
             channel_manager.enqueue(WS_CHANNEL_ID, inbound)
 
+    try:
+        await _relay_while_authorized(websocket, check, relay)
     except WebSocketDisconnect:
         pass
     except Exception:
@@ -193,7 +238,8 @@ async def _bridge_chat_ws(
     websocket: WebSocket,
     *,
     server: Any,
-    user: Any,
+    user: User,
+    token: str,
     ref: Any,
 ) -> None:
     """Relay dashboard chat frames to a remote agent over Bridge WS."""
@@ -209,6 +255,11 @@ async def _bridge_chat_ws(
         await websocket.close(code=1011, reason=str(exc.code.value))
         return
 
+    def check() -> User:
+        fresh_user = resolve_user_from_token(server, token, fresh=True)
+        mgr.get_owned(ref.connection_id, fresh_user.id)
+        return fresh_user
+
     await websocket.accept()
 
     async def send_frame(frame: dict[str, Any]) -> None:
@@ -218,7 +269,7 @@ async def _bridge_chat_ws(
             json.dumps(frame, ensure_ascii=False, default=json_chunk_default),
         )
 
-    try:
+    async def relay() -> None:
         while websocket.application_state == WebSocketState.CONNECTED:
             raw = await websocket.receive_text()
             try:
@@ -231,6 +282,7 @@ async def _bridge_chat_ws(
             if msg_type == "ping":
                 await send_frame({"type": "pong"})
                 continue
+            user = await check_chat_access(check)
             if msg_type == "subscribe":
                 # History/live resume stays on the peer; acknowledge without local hub.
                 thread_id = str(payload.get("thread_id") or "").strip()
@@ -276,6 +328,9 @@ async def _bridge_chat_ws(
                 logger.exception("bridge chat relay failed")
                 await send_frame({"type": "error", "message": "bridge turn failed"})
                 await send_frame({"type": "done"})
+
+    try:
+        await _relay_while_authorized(websocket, check, relay)
     except WebSocketDisconnect:
         pass
     finally:
