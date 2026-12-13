@@ -21,6 +21,8 @@
 
 部署 QwenPaw Hub 作为 AD 员工入口时，可按同一套产品发布基线核对 Octop 的企业微信和采购路径、QwenPaw 的私人智能体及 OA/GitLab 路径，以及 AKB 和 enterprise-mcp 的共用接口。文档包含采购调用时序、组织模型策略、控制面恢复和企业上线验收。[企业智能体平台发布基线 RC1](https://github.com/jhzhfree/QwenPaw/blob/6f39ba48f5bc3c1f563b7751a3f588726495cae5/HUB_ENTERPRISE_RELEASE_zh.md)
 
+使用同一企业 OpenID Provider 时，按身份映射表分配客户端、现有员工绑定和下游授权，并逐项验收员工状态变更。[双入口企业登录配置与验收](shared-employee-identity.md)
+
 ## 安装与升级
 
 交付目录的 `README.md` 记录三个仓库的完整提交和构建制品。先执行 `sha256sum -c SHA256SUMS`。按各自文档部署 AKB 和 enterprise-mcp，确认数据库迁移及健康检查。然后在 Python 3.12 环境同时安装交付目录中两个 Wheel。Octop 的 Dashboard 随 Wheel 安装，AKB 员工身份 SDK 作为独立依赖安装。
