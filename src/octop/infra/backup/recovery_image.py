@@ -47,6 +47,8 @@ def _copy_bounded(source: IO[bytes], dest: IO[bytes], limit: int) -> str:
 
 
 def _snapshot_archive(source: Path, dest: Path) -> str:
+    if sys.platform != "linux":
+        raise _reject("platform_not_supported")
     fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
         before = os.fstat(stream.fileno())
@@ -121,6 +123,8 @@ def _check_database(conn: sqlite3.Connection) -> None:
 
 
 def _prepare_database(path: Path, manifest: BackupManifest, source_hash: str) -> dict[str, Any]:
+    if sys.platform != "linux":
+        raise _reject("platform_not_supported")
     with closing(sqlite3.connect(path)) as check:
         check.execute("PRAGMA trusted_schema=OFF")
         _check_database(check)

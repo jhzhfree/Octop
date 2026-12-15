@@ -38,6 +38,8 @@ def _stamp(info: os.stat_result) -> tuple[int, ...]:
 
 
 def _private(info: os.stat_result, *, directory: bool) -> None:
+    if sys.platform != "linux":
+        raise _reject("platform_not_supported")
     correct = stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode)
     if not correct or info.st_uid != os.geteuid() or info.st_mode & 0o077:
         raise _reject("unsafe_inventory_entry")
@@ -121,6 +123,8 @@ def _inventory(report: Any, report_hash: str) -> tuple[dict[str, Any], int]:
 def _walk(
     fd: int, tree: dict[str, Any], *, hash_files: bool, prefix: str = ""
 ) -> dict[str, tuple[int, ...]]:
+    if sys.platform != "linux":
+        raise _reject("platform_not_supported")
     before = os.fstat(fd)
     _private(before, directory=True)
     if set(os.listdir(fd)) != set(tree):

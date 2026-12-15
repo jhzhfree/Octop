@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import sys
 import tarfile
 from contextlib import closing
 from pathlib import Path
@@ -36,6 +37,8 @@ def stage_workspaces(
     Only called in an unpublished private directory after database validation.
     Archive content is untrusted data, never a config or executable to load.
     """
+    if sys.platform != "linux":
+        raise _reject("platform_not_supported")
     database = bundle / "octop.db"
     with closing(sqlite3.connect(database.as_uri() + "?mode=ro&immutable=1", uri=True)) as conn:
         database_agents = {row[0] for row in conn.execute("SELECT agent_id FROM agents")}

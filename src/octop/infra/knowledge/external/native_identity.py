@@ -166,13 +166,16 @@ if ($info.Length -gt 65536) {throw 'size'}
             if result.returncode:
                 raise _failure()
             return result.stdout
+        get_uid = getattr(os, "getuid", None)
+        if get_uid is None:
+            raise _failure()
         descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
         with os.fdopen(descriptor, "r", encoding="utf-8") as handle:
             info = os.fstat(handle.fileno())
             if (
                 not stat.S_ISREG(info.st_mode)
                 or info.st_size > 65536
-                or info.st_uid != os.getuid()
+                or info.st_uid != get_uid()
                 or info.st_mode & 0o077
             ):
                 raise _failure()

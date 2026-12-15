@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import stat
+import sys
 import tempfile
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
@@ -510,13 +511,16 @@ def _finish_default_config_publication(path: Path) -> None:
             continue
         if (still_current.st_dev, still_current.st_ino) != identity:
             return
+        if sys.platform == "win32":
+            private_alias = True
+        else:
+            private_alias = os.name != "posix" or (
+                entry.st_uid == os.geteuid() and stat.S_IMODE(entry.st_mode) == 0o600
+            )
         if (
             stat.S_ISREG(entry.st_mode)
             and (entry.st_dev, entry.st_ino) == identity
-            and (
-                os.name != "posix"
-                or (entry.st_uid == os.geteuid() and stat.S_IMODE(entry.st_mode) == 0o600)
-            )
+            and private_alias
         ):
             candidate.unlink(missing_ok=True)
 
