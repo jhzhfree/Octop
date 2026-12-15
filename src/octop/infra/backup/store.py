@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import re
 import shutil
 import tarfile
+import tempfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -184,20 +186,29 @@ def write_backup_file(paths: PathLayout, filename: str, data: bytes) -> BackupFi
     return backup_file_info(dest)
 
 
+def publish_backup_archive(src: Path, dest: Path) -> None:
+    """Move a complete archive into place even across filesystems."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        src.replace(dest)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+            staged = Path(tmp) / dest.name
+            shutil.copy2(src, staged)
+            staged.replace(dest)
+        src.unlink(missing_ok=True)
+
+
 def place_backup_file(paths: PathLayout, filename: str, src: Path) -> BackupFileInfo:
-    """Move *src* into ``backups_dir`` under *filename* (atomic replace when possible)."""
+    """Move *src* into ``backups_dir`` under *filename*."""
     paths.ensure_backups_dir()
     safe = normalize_backup_filename(filename)
     dest = paths.backup_file(safe)
     src = Path(src)
-    if src.resolve() == dest.resolve():
-        return backup_file_info(dest)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        src.replace(dest)
-    except OSError:
-        shutil.copy2(src, dest)
-        src.unlink(missing_ok=True)
+    if src.resolve() != dest.resolve():
+        publish_backup_archive(src, dest)
     return backup_file_info(dest)
 
 

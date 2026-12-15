@@ -14,6 +14,7 @@ from octop.infra.backup.store import (
     list_backup_files,
     normalize_backup_filename,
     peek_backup_contents,
+    place_backup_file,
     prune_auto_backups,
     read_backup_file,
     write_backup_file,
@@ -39,6 +40,35 @@ def test_store_roundtrip(tmp_path: Path) -> None:
     assert read_backup_file(layout, "octop-backup-test.tar.gz") == b"payload"
     delete_backup_file(layout, "octop-backup-test.tar.gz")
     assert list_backup_files(layout) == []
+
+
+def test_cross_filesystem_backup_publication(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import errno
+
+    layout = PathLayout(tmp_path / "octop")
+    dest = layout.backup_file("archive.tar.gz")
+    dest.parent.mkdir(parents=True)
+    dest.write_bytes(b"previous backup")
+    src = tmp_path / "completed.tar.gz"
+    src.write_bytes(b"completed backup")
+    replace = Path.replace
+
+    def replace_across_mounts(path: Path, target: Path) -> Path:
+        if path == src:
+            raise OSError(errno.EXDEV, "Cross-filesystem move")
+        assert dest.read_bytes() == b"previous backup"
+        return replace(path, target)
+
+    monkeypatch.setattr(Path, "replace", replace_across_mounts)
+    result = place_backup_file(layout, dest.name, src)
+
+    assert result.size == len(b"completed backup")
+    assert dest.read_bytes() == b"completed backup"
+    assert not src.exists()
+    assert list(dest.parent.iterdir()) == [dest]
 
 
 def test_reject_unsafe_filename() -> None:
