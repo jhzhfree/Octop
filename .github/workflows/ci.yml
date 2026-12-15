@@ -4,9 +4,15 @@ name: CI
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Runner to validate
+        type: choice
+        options: [all, linux, windows]
+        default: all
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ inputs.platform || 'all' }}
   cancel-in-progress: true
 
 jobs:
@@ -15,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     # Post-release main → develop sync PRs carry main's already-tested tree and
     # are auto-merged by the bot before checks finish. See sync-main-to-develop.
-    if: ${{ !startsWith(github.head_ref, 'chore/sync-develop-after-') }}
+    if: ${{ !startsWith(github.head_ref, 'chore/sync-develop-after-') && inputs.platform != 'windows' }}
     strategy:
       fail-fast: false
       matrix:
@@ -38,12 +44,18 @@ jobs:
         run: make typecheck
 
       - name: Test
+        env:
+          PYTEST_ADDOPTS: --junitxml=octop-ci-results.xml
         run: make test
+
+      - name: Report test failures
+        if: failure()
+        run: uv run python .github/scripts/report_test_failures.py octop-ci-results.xml
 
   test-windows:
     name: Windows / Python 3.12
     runs-on: windows-latest
-    if: ${{ !startsWith(github.head_ref, 'chore/sync-develop-after-') }}
+    if: ${{ !startsWith(github.head_ref, 'chore/sync-develop-after-') && inputs.platform != 'linux' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -62,7 +74,13 @@ jobs:
         run: make typecheck
 
       - name: Test
+        env:
+          PYTEST_ADDOPTS: --junitxml=octop-ci-results.xml
         run: make test
+
+      - name: Report test failures
+        if: failure()
+        run: uv run python .github/scripts/report_test_failures.py octop-ci-results.xml
 
   live-tests:
     name: "Live tests (real credentials)"
