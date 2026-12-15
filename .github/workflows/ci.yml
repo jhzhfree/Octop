@@ -1,10 +1,9 @@
 name: CI
 
-# Pull requests only. GitHub runs PR checks on the merge result, so a push
-# build on main would re-test content that the release / feature PR already
-# proved green.
+# GitHub checks PR merge results and supports manual candidate validation.
 on:
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}

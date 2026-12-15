@@ -6,7 +6,7 @@ import os
 
 from octop.infra.utils.httpx_proxy import install_httpx_cidr_no_proxy
 
-__version__ = "1.0.2b7"
+__version__ = "1.0.2rc1"
 
 # websockets 15 auto-selects the system proxy. On macOS ``proxy_bypass`` does
 # not exclude ``localhost:9222``, so local CDP connects get routed to a SOCKS
