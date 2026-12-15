@@ -29,7 +29,7 @@
 
 ```bash
 python3 -m pip install octop/akb_identity_sdk-0.1.0-py3-none-any.whl \
-  octop/octop-1.0.2b7-py3-none-any.whl
+  octop/octop-1.0.2rc1-py3-none-any.whl
 ```
 
 安装其他依赖时使用部署环境配置的软件源。启动 Octop 后配置现有身份来源、AKB 员工连接和获准的业务系统。
