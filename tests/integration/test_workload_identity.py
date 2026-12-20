@@ -76,7 +76,7 @@ def assertion(
 
 
 async def test_enroll_exchange_replay_and_revoke(identity_client) -> None:
-    client, auth, agent_id, _ = identity_client
+    client, auth, agent_id, server = identity_client
     approval = {"agent_id": agent_id, "audience": RESOURCE}
     assert (await client.post(APPROVAL, json=approval)).status_code == 401
     assert (await client.get("/api/identity/v1/config")).status_code == 401
@@ -148,6 +148,21 @@ async def test_enroll_exchange_replay_and_revoke(identity_client) -> None:
     }
     assert (await client.post(TOKEN, data=bound)).status_code == 200
 
+    employee_id = server.services.repos.agent_repo.get(agent_id).user_id
+    employee_assertion = assertion(
+        key,
+        client_id,
+        ticket["token_endpoint"],
+        employee_id=employee_id,
+        agent_id=agent_id,
+        resource=RESOURCE,
+    )
+    employee_token = (
+        (await client.post(TOKEN, data={**form, "client_assertion": employee_assertion}))
+        .raise_for_status()
+        .json()["access_token"]
+    )
+
     token_response = await client.post(TOKEN, data=form)
     assert token_response.status_code == 200, token_response.text
     issued = token_response.json()["access_token"]
@@ -158,6 +173,10 @@ async def test_enroll_exchange_replay_and_revoke(identity_client) -> None:
     assert jwt.get_unverified_header(issued)["typ"] == "at+jwt"
     assert claims["sub"] == claims["client_id"] == client_id
     assert claims["scope"] == "mcp:access" and claims["agent_id"] == agent_id
+    employee_claims = jwt.decode(
+        employee_token, jwk.key, algorithms=["RS256"], audience=RESOURCE, issuer=ISSUER
+    )
+    assert employee_claims["employee_id"] == employee_id and "employee_id" not in claims
     assert claims["exp"] - claims["iat"] == 300
     assert (await client.post(TOKEN, data=form)).status_code == 401
     assert (

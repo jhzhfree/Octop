@@ -77,14 +77,18 @@ def jira_endpoint(value: str) -> str:
     endpoint = validate_endpoint(value)
     parsed = urlsplit(endpoint)
     if (
-        not parsed.path.endswith("/modern")
+        not (parsed.path.endswith("/modern") or is_eac_jira_endpoint(endpoint))
         or "." in parsed.path.split("/")
         or ".." in parsed.path.split("/")
         or "%" in parsed.path
         or any(c.isspace() or c in "\\?#" for c in endpoint)
     ):
-        raise ValueError("Use the complete HTTPS Modern MCP service URL")
+        raise ValueError("Use the complete HTTPS Jira MCP endpoint")
     return endpoint
+
+
+def is_eac_jira_endpoint(endpoint: str) -> bool:
+    return urlsplit(endpoint).path == "/mcp/jira"
 
 
 def private_expert(repos: RepoBundle, agent_id: str) -> AgentRow | None:

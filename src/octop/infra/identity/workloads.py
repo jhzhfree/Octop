@@ -249,6 +249,13 @@ class WorkloadIdentity:
                     "jti": str(uuid.uuid4()),
                     "subject_type": "workload",
                     "agent_id": row["agent_id"],
+                    **(
+                        {"employee_id": policy.owner_id}
+                        if expected_owner is not None
+                        and "agent_id" in claims
+                        and "resource" in claims
+                        else {}
+                    ),
                     "credential_ref": client_id,
                     "workload_generation": policy.generation,
                 },

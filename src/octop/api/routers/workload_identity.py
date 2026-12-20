@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from octop.api.deps import require_admin
 from octop.api.routers.jira_admin import mount_jira_admin
+from octop.infra.enterprise_assistant.jira_config import is_eac_jira_endpoint, private_expert
 from octop.infra.identity.workloads import (
     ASSERTION_TYPE,
     CredentialRejected,
@@ -119,6 +120,10 @@ def mount_workload_identity(app: FastAPI, server: OctopServer) -> None:
                 return JSONResponse({"active": False}, headers=_NO_STORE)
             info = identity.status(client_id, int(time.time()))
             policy = agent_policy(info["agent_id"]) if info and info["status"] == "active" else None
+            if info and policy and is_eac_jira_endpoint(info["audience"]):
+                services = server.services
+                if services is None or private_expert(services.repos, info["agent_id"]) is None:
+                    policy = None
             payload = (
                 {"active": True, "generation": policy.generation} if policy else {"active": False}
             )

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import uuid
 from dataclasses import dataclass
 from typing import Any, Literal, TypedDict, TypeGuard
 
@@ -24,7 +25,13 @@ from octop.infra.identity.workload_mcp import (
 from octop.infra.knowledge.external.http import validate_endpoint
 from octop.infra.knowledge.external.types import ExternalSourceError
 
-from .jira_config import JiraConfigConflict, jira_profile
+from .jira_config import (
+    JiraConfigConflict,
+    is_eac_jira_endpoint,
+    jira_endpoint,
+    jira_profile,
+    private_expert,
+)
 
 _TOOL = "get_jira_issue"
 _LIST_TOOL = "list_jira_issues"
@@ -39,7 +46,7 @@ JIRA_DISCOVERY_TIMEOUT = 5
 _RECENT_LIMIT = 10
 _PROJECT = re.compile(r"[A-Z][A-Z0-9_]{0,31}")
 _ISSUE = re.compile(r"[A-Z][A-Z0-9_]{0,31}-[1-9][0-9]{0,17}")
-_REQUEST_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+_REQUEST_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{48}")
 _JIRA_ERRORS = (
     ExternalSourceError,
     GatewayUnavailable,
@@ -133,9 +140,14 @@ async def jira_rpc(
         if expected_client_id is not None and profile.client_id != expected_client_id:
             raise JiraConfigConflict()
         issuer = validate_endpoint(os.getenv("OCTOP_WORKLOAD_ISSUER", ""))
-        endpoint = validate_endpoint(profile.endpoint)
-        if not issuer.endswith("/identity") or not endpoint.endswith("/modern"):
-            raise ValueError("Invalid Jira Modern MCP configuration")
+        endpoint = jira_endpoint(profile.endpoint)
+        eac = is_eac_jira_endpoint(endpoint)
+        if eac:
+            expert = private_expert(repos, agent_id)
+            if expert is None or expert.user_id != employee_id:
+                raise JiraAccessDenied()
+        if not issuer.endswith("/identity"):
+            raise ValueError("Invalid Jira workload issuer")
     except _JIRA_ERRORS as exc:
         raise JiraCallFailure("configuration_error") from exc
 
@@ -143,7 +155,7 @@ async def jira_rpc(
 
     def capture_request(headers: httpx.Headers) -> None:
         nonlocal request_id
-        value = headers.get("x-request-id")
+        value = headers.get("x-trace-id" if eac else "x-request-id")
         if valid_gateway_request_id(value):
             request_id = value
 
@@ -163,7 +175,22 @@ async def jira_rpc(
             private_key=profile.private_key,
         ) as (client, access):
             token_acquired = True
-            reply = await modern_rpc(client, endpoint, access, method, name, params, post=post)
+            if eac:
+                call_id = uuid.uuid4().hex
+                reply = await post(
+                    client,
+                    endpoint,
+                    headers={
+                        "Authorization": f"Bearer {access}",
+                        "MCP-Protocol-Version": "2025-11-25",
+                        "Accept": "application/json, text/event-stream",
+                    },
+                    json={"jsonrpc": "2.0", "id": call_id, "method": method, "params": params},
+                )
+                if reply.get("jsonrpc") != "2.0" or reply.get("id") != call_id:
+                    raise GatewayUnavailable()
+            else:
+                reply = await modern_rpc(client, endpoint, access, method, name, params, post=post)
             return reply, request_id
     except _JIRA_ERRORS as exc:
         if token_acquired:
@@ -507,6 +534,8 @@ def build_jira_tools(repos: RepoBundle, agent_id: str) -> list[StructuredTool]:
             return result
         except JiraAccessDenied:
             return {"error": "JIRA_ACCESS_DENIED"}
+        except JiraCallFailure as exc:
+            return _jira_tool_failure(exc)
         except _JIRA_ERRORS:
             return {"error": "JIRA_GATEWAY_UNAVAILABLE"}
 
@@ -522,6 +551,8 @@ def build_jira_tools(repos: RepoBundle, agent_id: str) -> list[StructuredTool]:
             return result
         except JiraAccessDenied:
             return {"error": "JIRA_ACCESS_DENIED"}
+        except JiraCallFailure as exc:
+            return _jira_tool_failure(exc)
         except _JIRA_ERRORS:
             return {"error": "JIRA_GATEWAY_UNAVAILABLE"}
 
@@ -539,7 +570,9 @@ def build_jira_tools(repos: RepoBundle, agent_id: str) -> list[StructuredTool]:
             )
         except (JiraAccessDenied, JiraConfigConflict):
             return {"error": "JIRA_ACCESS_DENIED"}
-        except (JiraCallFailure, TimeoutError):
+        except JiraCallFailure as exc:
+            return _jira_tool_failure(exc)
+        except TimeoutError:
             return {"error": "JIRA_GATEWAY_UNAVAILABLE"}
 
     return [
@@ -547,3 +580,9 @@ def build_jira_tools(repos: RepoBundle, agent_id: str) -> list[StructuredTool]:
         StructuredTool.from_function(coroutine=list_jira_issues),
         StructuredTool.from_function(coroutine=list_jira_projects),
     ]
+
+
+def _jira_tool_failure(exc: JiraCallFailure) -> dict[str, str]:
+    if exc.diagnostic in ("gateway_denied", "identity_rejected"):
+        return {"error": "JIRA_ACCESS_DENIED"}
+    return {"error": "JIRA_GATEWAY_UNAVAILABLE"}
