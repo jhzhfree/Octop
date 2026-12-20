@@ -2,20 +2,14 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import ssl
 import time
-from contextlib import asynccontextmanager
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import httpx
 import pytest
-import uvicorn
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
 from langchain.agents import create_agent
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage, ToolMessage
@@ -30,6 +24,7 @@ from octop.infra.enterprise_assistant.jira_config import jira_profile
 from octop.infra.identity.workload_mcp import authorized_workload
 from tests.support.app import octop_client
 from tests.support.auth import TEST_PASSWORD, auth_header, bootstrap_admin
+from tests.support.eac import configure_eac_identity, listen_eac_identity
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("OCTOP_EAC_TEST_GATEWAY"), reason="requires EAC's live Jira fixture"
@@ -41,34 +36,6 @@ class _JiraModel(FakeMessagesListChatModel):
         return self
 
 
-@asynccontextmanager
-async def _listen(app, origin, cert, key):
-    address = urlsplit(origin)
-    server = uvicorn.Server(
-        uvicorn.Config(
-            app,
-            host=address.hostname,
-            port=address.port,
-            ssl_certfile=cert,
-            ssl_keyfile=key,
-            lifespan="off",
-            log_level="warning",
-        )
-    )
-    task = asyncio.create_task(server.serve())
-    try:
-        async with asyncio.timeout(10):
-            while not server.started:
-                if task.done():
-                    await task
-                    pytest.fail("Octop TLS listener exited")
-                await asyncio.sleep(0.02)
-        yield
-    finally:
-        server.should_exit = True
-        await asyncio.wait_for(task, 10)
-
-
 async def test_private_experts_use_eac_project_and_employee_scope(
     tmp_octop_home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -76,25 +43,11 @@ async def test_private_experts_use_eac_project_and_employee_scope(
     gateway = os.environ["OCTOP_EAC_TEST_GATEWAY"]
     cert = os.environ["OCTOP_EAC_TEST_CERT"]
     endpoint = gateway + "/mcp/jira"
-    identity_key = tmp_octop_home / "issuer.pem"
-    identity_key.write_bytes(
-        rsa.generate_private_key(public_exponent=65537, key_size=2048).private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
-        )
-    )
-    status_key = tmp_octop_home / "eac-status.key"
-    status_key.write_text(os.environ["OCTOP_EAC_TEST_STATUS_SECRET"], encoding="ascii")
-    monkeypatch.setenv("OCTOP_WORKLOAD_ISSUER", origin + "/identity")
-    monkeypatch.setenv("OCTOP_WORKLOAD_DB", str(tmp_octop_home / "workloads.sqlite3"))
-    monkeypatch.setenv("OCTOP_WORKLOAD_SIGNING_KEY_FILE", str(identity_key))
-    monkeypatch.setenv("OCTOP_WORKLOAD_STATUS_SECRET_FILE", str(status_key))
-    monkeypatch.setenv("OCTOP_JIRA_MCP_CA_FILE", cert)
+    configure_eac_identity(tmp_octop_home, monkeypatch, "jira")
 
     async with (
         octop_client(tmp_octop_home) as (octop, server),
-        _listen(octop._octop_app, origin, cert, os.environ["OCTOP_EAC_TEST_KEY"]),
+        listen_eac_identity(octop._octop_app),
         httpx.AsyncClient(
             base_url=gateway, verify=ssl.create_default_context(cafile=cert), trust_env=False
         ) as eac,

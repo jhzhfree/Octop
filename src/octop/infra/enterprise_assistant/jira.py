@@ -5,26 +5,26 @@ from __future__ import annotations
 import asyncio
 import os
 import re
-import uuid
 from dataclasses import dataclass
 from typing import Any, Literal, TypedDict, TypeGuard
 
 import httpx
 from cryptography.fernet import InvalidToken
 from langchain_core.tools import StructuredTool
-from langgraph.config import get_config
 
 from octop.infra.db.services import RepoBundle
 from octop.infra.identity.workload_mcp import (
     GatewayHttpError,
     GatewayUnavailable,
     authorized_workload,
+    eac_rpc,
     modern_rpc,
     post_json,
 )
 from octop.infra.knowledge.external.http import validate_endpoint
 from octop.infra.knowledge.external.types import ExternalSourceError
 
+from .expert_gateway import employee_for_expert_call
 from .jira_config import (
     JiraConfigConflict,
     is_eac_jira_endpoint,
@@ -55,6 +55,7 @@ _JIRA_ERRORS = (
     ValueError,
     RecursionError,
 )
+jira_employee_for_call = employee_for_expert_call
 
 JiraProbeStatus = Literal["ready", "missing_tool", "unavailable", "unbound"]
 JiraIssueProbeStatus = Literal["verified", "issue_unavailable", "unavailable", "unbound"]
@@ -176,19 +177,7 @@ async def jira_rpc(
         ) as (client, access):
             token_acquired = True
             if eac:
-                call_id = uuid.uuid4().hex
-                reply = await post(
-                    client,
-                    endpoint,
-                    headers={
-                        "Authorization": f"Bearer {access}",
-                        "MCP-Protocol-Version": "2025-11-25",
-                        "Accept": "application/json, text/event-stream",
-                    },
-                    json={"jsonrpc": "2.0", "id": call_id, "method": method, "params": params},
-                )
-                if reply.get("jsonrpc") != "2.0" or reply.get("id") != call_id:
-                    raise GatewayUnavailable()
+                reply = await eac_rpc(client, endpoint, access, method, params, post=post)
             else:
                 reply = await modern_rpc(client, endpoint, access, method, name, params, post=post)
             return reply, request_id
@@ -493,28 +482,6 @@ async def probe_jira_project(
         return JiraProbeResult("unbound")
     except JiraCallFailure as exc:
         return JiraProbeResult("unavailable", exc.diagnostic, exc.request_id)
-
-
-def jira_employee_for_call(repos: RepoBundle, agent_id: str) -> int | None:
-    try:
-        config = get_config().get("configurable") or {}
-    except RuntimeError:
-        return None
-    user_id = str(config.get("user"))
-    if config.get("agent_id") != agent_id or not re.fullmatch(r"[1-9][0-9]{0,18}", user_id):
-        return None
-    employee_id = int(user_id)
-    agent = repos.agent_repo.get(agent_id)
-    owner = repos.user_repo.get(employee_id)
-    if (
-        agent is None
-        or not agent.enabled
-        or agent.user_id != employee_id
-        or owner is None
-        or owner.disabled
-    ):
-        return None
-    return employee_id
 
 
 def build_jira_tools(repos: RepoBundle, agent_id: str) -> list[StructuredTool]:

@@ -14,7 +14,9 @@ from typing import Any
 
 import httpx
 import jwt
+from cryptography.hazmat.primitives.asymmetric import rsa
 
+from .dpop import make_proof
 from .workloads import ASSERTION_TYPE
 
 _PROTOCOL = "2026-07-28"
@@ -69,11 +71,15 @@ async def authorized_workload(
     agent_id: str | None = None,
     resource: str | None = None,
     private_key: bytes | None = None,
+    dpop_key: rsa.RSAPrivateKey | None = None,
     post: Callable[..., Awaitable[dict[str, Any]]] = post_json,
 ) -> AsyncIterator[tuple[httpx.AsyncClient, str]]:
     endpoint = issuer + "/v1/token"
     context = ssl.create_default_context(cafile=ca_file)
-    key = Path(signing_key_file).read_bytes() if private_key is None else private_key
+    if dpop_key is not None:
+        key: bytes | rsa.RSAPrivateKey = dpop_key
+    else:
+        key = Path(signing_key_file).read_bytes() if private_key is None else private_key
     now = int(time.time())
     claims: dict[str, Any] = {
         "iss": client_id,
@@ -102,6 +108,7 @@ async def authorized_workload(
         token_body = await post(
             client,
             endpoint,
+            **({"headers": {"DPoP": make_proof(dpop_key, endpoint)}} if dpop_key else {}),
             data={
                 "grant_type": "client_credentials",
                 "client_id": client_id,
@@ -111,12 +118,39 @@ async def authorized_workload(
         )
         access = token_body.get("access_token")
         if (
-            token_body.get("token_type") != "Bearer"
+            token_body.get("token_type") != ("DPoP" if dpop_key else "Bearer")
             or not isinstance(access, str)
             or not re.fullmatch(r"[A-Za-z0-9_.-]{1,8192}", access)
         ):
             raise GatewayUnavailable()
         yield client, access
+
+
+async def eac_rpc(
+    client: httpx.AsyncClient,
+    endpoint: str,
+    access: str,
+    method: str,
+    params: dict[str, Any],
+    *,
+    dpop_key: rsa.RSAPrivateKey | None = None,
+    post: Callable[..., Awaitable[dict[str, Any]]] = post_json,
+) -> dict[str, Any]:
+    call_id = uuid.uuid4().hex
+    reply = await post(
+        client,
+        endpoint,
+        headers={
+            "Authorization": f"{'DPoP' if dpop_key else 'Bearer'} {access}",
+            **({"DPoP": make_proof(dpop_key, endpoint, access)} if dpop_key else {}),
+            "MCP-Protocol-Version": "2025-11-25",
+            "Accept": "application/json, text/event-stream",
+        },
+        json={"jsonrpc": "2.0", "id": call_id, "method": method, "params": params},
+    )
+    if reply.get("jsonrpc") != "2.0" or reply.get("id") != call_id:
+        raise GatewayUnavailable()
+    return reply
 
 
 async def modern_rpc(

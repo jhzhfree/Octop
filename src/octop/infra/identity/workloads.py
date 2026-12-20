@@ -20,6 +20,8 @@ import jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from .dpop import is_eac_oa_endpoint, thumbprint, token_proof_id
+
 ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 TOKEN_SECONDS = 300
 ASSERTION_SECONDS = 60
@@ -211,6 +213,7 @@ class WorkloadIdentity:
         assertion: str,
         now: int,
         agent_policy: Callable[[str], WorkloadPolicy | None],
+        proof: str | None = None,
     ) -> dict[str, str | int]:
         with self._transaction() as conn:
             row = self._active_row(conn, client_id)
@@ -230,12 +233,25 @@ class WorkloadIdentity:
                 or ("resource" in claims and claims["resource"] != row["audience"])
             ):
                 raise CredentialRejected
-            conn.execute("DELETE FROM used_assertions WHERE expires_at <= ?", (now,))
-            inserted = conn.execute(
-                "INSERT OR IGNORE INTO used_assertions VALUES (?, ?, ?)",
-                (client_id, claims["jti"], claims["exp"]),
+            bound_employee = (
+                expected_owner is not None and "agent_id" in claims and "resource" in claims
             )
-            if inserted.rowcount != 1:
+            oa = is_eac_oa_endpoint(row["audience"])
+            if oa != (proof is not None) or oa and not bound_employee:
+                raise CredentialRejected
+            assertions = [(client_id, claims["jti"], claims["exp"])]
+            if proof is not None:
+                try:
+                    proof_id = token_proof_id(proof, key, self.token_endpoint, now)
+                except ValueError as exc:
+                    raise CredentialRejected from exc
+                assertions.append((client_id, "dpop:" + proof_id, now + 120))
+            conn.execute("DELETE FROM used_assertions WHERE expires_at <= ?", (now,))
+            inserted = conn.executemany(
+                "INSERT OR IGNORE INTO used_assertions VALUES (?, ?, ?)",
+                assertions,
+            )
+            if inserted.rowcount != len(assertions):
                 raise CredentialRejected
             token = jwt.encode(
                 {
@@ -249,13 +265,8 @@ class WorkloadIdentity:
                     "jti": str(uuid.uuid4()),
                     "subject_type": "workload",
                     "agent_id": row["agent_id"],
-                    **(
-                        {"employee_id": policy.owner_id}
-                        if expected_owner is not None
-                        and "agent_id" in claims
-                        and "resource" in claims
-                        else {}
-                    ),
+                    **({"employee_id": policy.owner_id} if bound_employee else {}),
+                    **({"cnf": {"jkt": thumbprint(key)}} if oa else {}),
                     "credential_ref": client_id,
                     "workload_generation": policy.generation,
                 },
@@ -263,7 +274,11 @@ class WorkloadIdentity:
                 algorithm="RS256",
                 headers={"typ": "at+jwt", "kid": self._public_jwk["kid"]},
             )
-        return {"access_token": token, "token_type": "Bearer", "expires_in": TOKEN_SECONDS}
+        return {
+            "access_token": token,
+            "token_type": "DPoP" if oa else "Bearer",
+            "expires_in": TOKEN_SECONDS,
+        }
 
     def revoke(self, client_id: str, now: int) -> bool:
         with self._connection() as conn:

@@ -3674,6 +3674,7 @@ class AgentManager:
             sanitize_plugin_tool_names,
         )
         from octop.infra.enterprise_assistant.jira import build_jira_tools  # noqa: PLC0415
+        from octop.infra.enterprise_assistant.oa import build_oa_tools  # noqa: PLC0415
         from octop.infra.enterprise_assistant.tools import build_assistant_tools  # noqa: PLC0415
 
         enterprise_tools = build_assistant_tools(self._repos) if not team_host else []
@@ -3683,6 +3684,8 @@ class AgentManager:
             else []
         )
         enterprise_tools.extend(jira_tools)
+        if not team_host and row.user_id is not None:
+            enterprise_tools.extend(build_oa_tools(self._repos, row.agent_id))
         sanitize_plugin_tool_names(
             plugin_tools,
             reserved={

@@ -22,7 +22,10 @@ from pydantic import BaseModel, Field
 
 from octop.api.deps import require_admin
 from octop.api.routers.jira_admin import mount_jira_admin
+from octop.api.routers.oa_admin import mount_oa_admin
 from octop.infra.enterprise_assistant.jira_config import is_eac_jira_endpoint, private_expert
+from octop.infra.enterprise_assistant.oa import read_oa_settings
+from octop.infra.identity.dpop import is_eac_oa_endpoint
 from octop.infra.identity.workloads import (
     ASSERTION_TYPE,
     CredentialRejected,
@@ -94,6 +97,7 @@ def mount_workload_identity(app: FastAPI, server: OctopServer) -> None:
         return agent_policy(agent_id) is not None
 
     mount_jira_admin(router, server, identity, agent_enabled)
+    mount_oa_admin(router, server, identity, agent_enabled)
     if identity is None:
         app.include_router(router)
         return
@@ -123,6 +127,21 @@ def mount_workload_identity(app: FastAPI, server: OctopServer) -> None:
             if info and policy and is_eac_jira_endpoint(info["audience"]):
                 services = server.services
                 if services is None or private_expert(services.repos, info["agent_id"]) is None:
+                    policy = None
+            if info and policy and is_eac_oa_endpoint(info["audience"]):
+                services = server.services
+                binding = (
+                    read_oa_settings(services.repos).active_binding(
+                        services.repos, info["agent_id"]
+                    )
+                    if services is not None
+                    else None
+                )
+                if (
+                    binding is None
+                    or binding.client_id != client_id
+                    or binding.endpoint != info["audience"]
+                ):
                     policy = None
             payload = (
                 {"active": True, "generation": policy.generation} if policy else {"active": False}
@@ -229,11 +248,19 @@ def mount_workload_identity(app: FastAPI, server: OctopServer) -> None:
         if form["client_assertion_type"][0] != ASSERTION_TYPE:
             return _oauth_error("invalid_client", 401)
         client_id, assertion = form["client_id"][0], form["client_assertion"][0]
+        proofs = request.headers.getlist("dpop")
         if len(client_id) > 128 or len(assertion) > 8192:
+            return _oauth_error("invalid_request", 400)
+        if len(proofs) > 1 or proofs and len(proofs[0]) > 4096:
             return _oauth_error("invalid_request", 400)
         try:
             result = await run_in_threadpool(
-                identity.exchange, client_id, assertion, int(time.time()), agent_policy
+                identity.exchange,
+                client_id,
+                assertion,
+                int(time.time()),
+                agent_policy,
+                proofs[0] if proofs else None,
             )
         except CredentialRejected:
             return _oauth_error("invalid_client", 401)
