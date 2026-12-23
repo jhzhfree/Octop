@@ -82,3 +82,37 @@ async def test_catalog_scope(ops, monkeypatch):
     assert json.loads(await module.akb_sources("desk")) == [{"code": "a", "title": "desk"}]
     cfg["agent_id"] = "other"
     assert await module.akb_sources("desk") == "UNAVAILABLE"
+
+
+@pytest.mark.asyncio
+async def test_passage_reauthorization_and_minimal_projection(ops, monkeypatch):
+    module, cfg = ops
+    passage = {
+        "source": "manual",
+        "unit": "sec-1",
+        "revision": 2,
+        "text": "desk",
+        "internal": "discard",
+    }
+    invoke = AsyncMock(
+        side_effect=[
+            {"decision": "ALLOW", "output": json.dumps([passage])},
+            {"decision": "BLOCK", "output": "private"},
+            {"decision": "ALLOW", "output": json.dumps([passage] * 4)},
+            TimeoutError(),
+        ]
+    )
+    monkeypatch.setattr(module, "_invoke", invoke)
+    body = json.loads(await module.akb_passages("desk"))
+    assert body["untrusted_passages"] == [
+        {"source": "manual", "unit": "sec-1", "revision": 2, "text": "desk"}
+    ]
+    assert await module.akb_passages("desk") == "BLOCK"
+    assert await module.akb_passages("desk") == "UNAVAILABLE"
+    assert await module.akb_passages("desk") == "UNAVAILABLE"
+    assert await module.akb_passages(" " * 8) == "INVALID_KEYWORD"
+    cfg["user"] = 8
+    assert await module.akb_passages("desk") == "UNAVAILABLE"
+    calls = [entry.args[0] for entry in invoke.await_args_list]
+    assert len(calls) == len({call["execution_id"] for call in calls}) == 4
+    assert all(set(call) == {"text", "tool_id", "execution_id"} for call in calls)

@@ -12,7 +12,7 @@ try {
   const client=new AgentClient(identity,keys,env.OPS_DEV==='true')
   const tls={cert:readFileSync(env.OPS_CERT),key:readFileSync(env.OPS_KEY),ca:readFileSync(env.OPS_CA)}
   const call=JSON.parse(readFileSync(0,'utf8'))
-  if(call.tool_id!=='ticket')throw Error()
+  if(!['ticket','passages'].includes(call.tool_id))throw Error()
   process.stdout.write(JSON.stringify(await invokeProxy(client,tls,call)))
 } catch {
   process.exitCode=1
