@@ -1,0 +1,6 @@
+id: governed-operations
+version: 0.1.0
+name: Governed Operations
+description: 经审批的维护工单与 AKB 来源目录
+kind: tool
+entry: main.py

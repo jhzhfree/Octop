@@ -12,6 +12,7 @@
 
 | 目录 | `kind` | 作用 |
 |------|--------|------|
+| [`governed-operations`](./governed-operations/) | `tool` | 维护工单审批、查单与 AKB 来源目录 |
 | [`demo-toolkit`](./demo-toolkit/) | `tool` | 注册可调用工具（时间、文本统计、可配置前缀回显） |
 | [`demo-greeting-skill`](./demo-greeting-skill/) | `skill` | 向 Agent 工作区同步一份示例 Skill |
 | [`demo-turn-logger`](./demo-turn-logger/) | `hook` | 注册 `AgentMiddleware`，在模型调用前后打日志 |
