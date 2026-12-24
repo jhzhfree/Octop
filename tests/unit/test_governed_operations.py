@@ -116,3 +116,21 @@ async def test_passage_reauthorization_and_minimal_projection(ops, monkeypatch):
     calls = [entry.args[0] for entry in invoke.await_args_list]
     assert len(calls) == len({call["execution_id"] for call in calls}) == 4
     assert all(set(call) == {"text", "tool_id", "execution_id"} for call in calls)
+
+
+@pytest.mark.asyncio
+async def test_business_mode_and_scope(ops, monkeypatch):
+    module, cfg = ops
+    monkeypatch.setenv("OPS_BUSINESS_ROUTES", '{"orders":"on_behalf_of"}')
+    invoke = AsyncMock(return_value={"decision": "ALLOW", "output": "ready"})
+    monkeypatch.setattr(module, "_invoke", invoke)
+    prepare = json.loads(await module.business_operation("orders", {}))
+    assert prepare["execution_mode"] == "on_behalf_of"
+    assert await module.business_operation("unregistered", {}, "run") == "DENIED"
+    invoke.assert_not_awaited()
+    result = await module.business_operation("orders", {"state": "new"}, "run")
+    assert json.loads(result) == {"untrusted_output": "ready"}
+    assert invoke.await_args.args[0] == {**prepare, "arguments": {"state": "new"}}
+    cfg["user"] = 8
+    assert await module.business_operation("orders", {}, "run") == "DENIED"
+    assert invoke.await_count == 1
